@@ -6,8 +6,8 @@
     <title>Бильярд 8-Ball PRO — Telegram Mini App</title>
     <!-- Telegram Mini App SDK -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
-    <!-- PeerJS WebRTC для прямого P2P онлайн-мультиплеера с другом без платного сервера -->
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+    <!-- MQTT.js over WebSockets (WSS) — мгновенные онлайн-комнаты через 4G/Wi-Fi без проблем с NAT -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1171,8 +1171,11 @@
         };
 
         const net = {
-            peer: null,
-            conn: null,
+            client: null,
+            myId: 'u_' + Math.random().toString(36).slice(2, 10),
+            peerId: null,
+            topic: '',
+            joinTimer: null,
             role: null,
             roomCode: '',
             connected: false,
@@ -3594,15 +3597,20 @@
         });
 
         /* =========================================================================
-         * 18. ОНЛАЙН-МУЛЬТИПЛЕЕР С ДРУГОМ (PEERJS WEBRTC P2P + TELEGRAM DEEP LINKS)
+         * 18. ОНЛАЙН-МУЛЬТИПЛЕЕР С ДРУГОМ (WEBSOCKET WSS RELAY + TELEGRAM DEEP LINKS)
          * ========================================================================= */
-        const PEER_PREFIX = 'pool8pro_tg_';
+        // Два независимых облачных WSS-брокера (основной и резервный, код комнаты хранит индекс A/B)
+        const WSS_BROKERS = {
+            A: 'wss://broker.emqx.io:8084/mqtt',
+            B: 'wss://broker.hivemq.com:8884/mqtt'
+        };
+        const TOPIC_PREFIX = 'pool8pro_tg_v5/room/';
 
-        function generateRoomCode() {
+        function generateRoomCode(brokerTag = 'A') {
             const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
             let code = '';
-            for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-            return code;
+            for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            return code + brokerTag;
         }
 
         function buildInviteUrl(paramStr) {
@@ -3651,7 +3659,7 @@
                 document.getElementById('p2pRoomCodeLabel').textContent = net.roomCode;
                 document.getElementById('p2pWaitingHint').textContent = net.connected
                     ? `🟢 Подключён соперник: ${net.friendName}! Идёт онлайн-матч.`
-                    : 'Ожидаем друга... Отправьте ссылку в Telegram или продиктуйте 6-значный код!';
+                    : 'Комната открыта! Отправьте ссылку другу в Telegram или продиктуйте 6-значный код.';
             } else {
                 roomBox.classList.add('hidden');
                 ctrlBox.classList.remove('hidden');
@@ -3666,10 +3674,19 @@
         }
 
         function teardownP2P(silent = false) {
-            try { if (net.conn) net.conn.close(); } catch (_) {}
-            try { if (net.peer) net.peer.destroy(); } catch (_) {}
-            net.conn = null;
-            net.peer = null;
+            clearInterval(net.joinTimer);
+            net.joinTimer = null;
+            if (net.client) {
+                try {
+                    if (net.topic && net.connected) {
+                        net.client.publish(net.topic, JSON.stringify({ sender: net.myId, target: net.peerId, type: 'bye' }));
+                    }
+                    net.client.end(true);
+                } catch (_) {}
+            }
+            net.client = null;
+            net.peerId = null;
+            net.topic = '';
             net.role = null;
             net.roomCode = '';
             net.connected = false;
@@ -3685,10 +3702,16 @@
             refreshHUD();
         }
 
-        function sendP2P(payload) {
-            if (net.conn && net.connected) {
-                try { net.conn.send(payload); } catch (_) {}
-            }
+        function sendP2P(payload, forceBroadcast = false) {
+            if (!net.client || !net.topic) return;
+            if (!forceBroadcast && !net.connected) return;
+            try {
+                const packet = Object.assign({}, payload, {
+                    sender: net.myId,
+                    target: forceBroadcast ? null : net.peerId
+                });
+                net.client.publish(net.topic, JSON.stringify(packet), { qos: 0 });
+            } catch (_) {}
         }
 
         function applyAuthoritativeSync(msg) {
@@ -3702,174 +3725,239 @@
             wakeLoop();
         }
 
-        function bindDataConnection(conn) {
-            net.conn = conn;
+        function handleIncomingNetPacket(msg) {
+            if (!msg || typeof msg !== 'object' || msg.sender === net.myId) return;
+            if (msg.target && msg.target !== net.myId) return;
 
-            conn.on('open', () => {
+            // Запрос гостя на вход в комнату хоста
+            if (msg.type === 'join_req' && net.role === 'host') {
+                if (net.connected && net.peerId && net.peerId !== msg.sender) return;
+                const firstJoin = !net.connected;
+                net.peerId = msg.sender;
                 net.connected = true;
-                sendP2P({ type: 'hello', name: userProfile.name });
+                net.friendName = String(msg.name || 'Друг').slice(0, 18);
 
-                if (net.role === 'host') {
-                    const matchSeed = (Date.now() & 0x7fffff) || 91823;
+                const matchSeed = firstJoin ? ((Date.now() & 0x7fffff) || 91823) : game.rackSeed;
+                sendP2P({ type: 'start_match', seed: matchSeed, hostName: userProfile.name });
+
+                if (firstJoin) {
                     game.mode = 'p2p';
-                    sendP2P({ type: 'start_match', seed: matchSeed, hostName: userProfile.name });
                     closeMenuSheet();
                     resultModal.classList.add('hidden');
                     startMatch(matchSeed);
                     showToast(`🎱 ${net.friendName} подключился!`);
                     haptic('notify', 'success');
                 }
-                setP2PStatusUI('Онлайн 🟢', 'text-emerald-400');
-            });
+                setP2PStatusUI(`В игре: ${net.friendName}`, 'text-emerald-400');
+                refreshHUD();
+                return;
+            }
 
-            conn.on('data', (msg) => {
-                if (!msg || typeof msg !== 'object') return;
+            // Ответ хоста гостю о старте сетевой партии
+            if (msg.type === 'start_match' && net.role === 'guest') {
+                clearInterval(net.joinTimer);
+                net.joinTimer = null;
+                net.peerId = msg.sender;
+                net.connected = true;
+                if (msg.hostName) net.friendName = String(msg.hostName).slice(0, 18);
+                game.mode = 'p2p';
+                setP2PStatusUI(`В игре: ${net.friendName}`, 'text-emerald-400');
+                closeMenuSheet();
+                resultModal.classList.add('hidden');
+                startMatch(msg.seed);
+                showToast(`🎱 Матч с ${net.friendName} начался!`);
+                haptic('notify', 'success');
+                return;
+            }
 
-                if (msg.type === 'hello') {
-                    net.friendName = String(msg.name || 'Друг').slice(0, 18);
-                    setP2PStatusUI(`В игре: ${net.friendName}`, 'text-emerald-400');
-                    refreshHUD();
-                } else if (msg.type === 'start_match') {
-                    if (msg.hostName) net.friendName = String(msg.hostName).slice(0, 18);
-                    game.mode = 'p2p';
-                    closeMenuSheet();
-                    resultModal.classList.add('hidden');
-                    startMatch(msg.seed);
-                    showToast(`🎱 Матч с ${net.friendName} начался!`);
-                    haptic('notify', 'success');
-                } else if (msg.type === 'aim') {
-                    game.remoteAimAngle = msg.angle;
-                    game.remotePullPower = msg.pull || 0;
-                    if (msg.cx !== null && msg.cy !== null) {
-                        game.remoteCuePos = { x: msg.cx, y: msg.cy };
-                    }
-                    wakeLoop();
-                } else if (msg.type === 'shot') {
-                    if (game.replaying) stopInstantReplay();
-                    const cue = cueBall();
-                    if (cue && typeof msg.cueX === 'number' && typeof msg.cueY === 'number') {
-                        cue.x = msg.cueX;
-                        cue.y = msg.cueY;
-                    }
-                    game.aimAngle = msg.angle;
-                    game.remotePullPower = 0;
-                    game.pullPower = 0;
-                    fireCueShot(msg.power, msg.spinX, msg.spinY, true);
-                } else if (msg.type === 'sync_state') {
-                    if (game.isMoving || game.strikeAnim > 0) {
-                        net.pendingVerifySnap = msg;
-                    } else {
-                        applyAuthoritativeSync(msg);
-                    }
-                } else if (msg.type === 'timeout_foul') {
-                    handleTurnTimeoutFoul();
-                } else if (msg.type === 'emoji') {
-                    const emo = String(msg.emo || '👏').slice(0, 4);
-                    emitFloatingText(`${net.friendName}: ${emo}`, WORLD_W / 2, WORLD_H * 0.36, '#38bdf8');
-                    haptic('select');
-                } else if (msg.type === 'rematch_req') {
-                    if (net.role === 'host') {
-                        const seed = (Date.now() & 0x7fffff) || 55123;
-                        sendP2P({ type: 'start_match', seed, hostName: userProfile.name });
-                        resultModal.classList.add('hidden');
-                        startMatch(seed);
-                    }
+            if (!net.connected || msg.sender !== net.peerId) return;
+
+            if (msg.type === 'aim') {
+                game.remoteAimAngle = msg.angle;
+                game.remotePullPower = msg.pull || 0;
+                if (msg.cx !== null && msg.cy !== null) {
+                    game.remoteCuePos = { x: msg.cx, y: msg.cy };
                 }
-            });
-
-            conn.on('close', () => {
-                const wasInMatch = net.connected;
+                wakeLoop();
+            } else if (msg.type === 'shot') {
+                if (game.replaying) stopInstantReplay();
+                const cue = cueBall();
+                if (cue && typeof msg.cueX === 'number' && typeof msg.cueY === 'number') {
+                    cue.x = msg.cueX;
+                    cue.y = msg.cueY;
+                }
+                game.aimAngle = msg.angle;
+                game.remotePullPower = 0;
+                game.pullPower = 0;
+                fireCueShot(msg.power, msg.spinX, msg.spinY, true);
+            } else if (msg.type === 'sync_state') {
+                if (game.isMoving || game.strikeAnim > 0) {
+                    net.pendingVerifySnap = msg;
+                } else {
+                    applyAuthoritativeSync(msg);
+                }
+            } else if (msg.type === 'timeout_foul') {
+                handleTurnTimeoutFoul();
+            } else if (msg.type === 'emoji') {
+                const emo = String(msg.emo || '👏').slice(0, 4);
+                emitFloatingText(`${net.friendName}: ${emo}`, WORLD_W / 2, WORLD_H * 0.36, '#38bdf8');
+                haptic('select');
+            } else if (msg.type === 'rematch_req' && net.role === 'host') {
+                const seed = (Date.now() & 0x7fffff) || 55123;
+                sendP2P({ type: 'start_match', seed, hostName: userProfile.name });
+                resultModal.classList.add('hidden');
+                startMatch(seed);
+            } else if (msg.type === 'bye') {
                 net.connected = false;
-                if (wasInMatch) {
-                    showToast('⚠️ Друг отключился от комнаты');
-                    showBanner('Соединение с другом завершено');
-                }
+                showToast('⚠️ Друг вышел из комнаты');
+                showBanner('Соперник отключился от стола');
                 if (net.role === 'guest') teardownP2P(true);
                 else setP2PStatusUI('Ожидание друга...', 'text-amber-300');
                 refreshHUD();
+            }
+        }
+
+        function connectRoomTransport(code, role, onReady, onFail) {
+            const tag = code.slice(-1) === 'B' ? 'B' : 'A';
+            const brokerUrl = WSS_BROKERS[tag];
+            const topic = TOPIC_PREFIX + code;
+
+            let settled = false;
+            const client = window.mqtt.connect(brokerUrl, {
+                clientId: net.myId + '_' + Math.random().toString(36).slice(2, 6),
+                clean: true,
+                connectTimeout: 3600,
+                reconnectPeriod: 2000,
+                will: {
+                    topic,
+                    payload: JSON.stringify({ sender: net.myId, type: 'bye' }),
+                    qos: 0,
+                    retain: false
+                }
             });
 
-            conn.on('error', () => {
-                showToast('Ошибка связи P2P. Проверьте интернет.');
+            net.client = client;
+            net.topic = topic;
+            net.role = role;
+
+            const failTimer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    try { client.end(true); } catch (_) {}
+                    if (onFail) onFail();
+                }
+            }, 3800);
+
+            client.on('connect', () => {
+                client.subscribe(topic, { qos: 0 }, (err) => {
+                    if (settled) return;
+                    clearTimeout(failTimer);
+                    settled = true;
+                    if (err) {
+                        try { client.end(true); } catch (_) {}
+                        if (onFail) onFail();
+                        return;
+                    }
+                    if (onReady) onReady();
+                });
+            });
+
+            client.on('message', (_t, buf) => {
+                try {
+                    const data = JSON.parse(buf.toString());
+                    handleIncomingNetPacket(data);
+                } catch (_) {}
+            });
+
+            client.on('error', () => {
+                if (!settled) {
+                    clearTimeout(failTimer);
+                    settled = true;
+                    try { client.end(true); } catch (_) {}
+                    if (onFail) onFail();
+                }
             });
         }
 
-        function createP2PRoom() {
-            if (typeof window.Peer === 'undefined') {
-                showToast('Модуль PeerJS загружается, попробуйте через секунду');
+        function createP2PRoom(useBackupBroker = false) {
+            if (typeof window.mqtt === 'undefined') {
+                showToast('Сетевой модуль загружается, подождите 1 сек...');
+                setTimeout(() => createP2PRoom(useBackupBroker), 600);
                 return;
             }
             teardownP2P(true);
-            const code = generateRoomCode();
-            net.role = 'host';
-            net.roomCode = code;
+
+            const tag = useBackupBroker ? 'B' : 'A';
+            const code = generateRoomCode(tag);
             setP2PStatusUI('Создание...', 'text-amber-300');
 
-            try {
-                const peer = new window.Peer(PEER_PREFIX + code, { debug: 0 });
-                net.peer = peer;
-
-                peer.on('open', () => {
+            connectRoomTransport(
+                code,
+                'host',
+                () => {
+                    net.roomCode = code;
                     setP2PStatusUI('Ожидание друга...', 'text-amber-300');
+                    showToast(`✅ Комната ${code} создана!`);
                     haptic('notify', 'success');
-                });
-
-                peer.on('connection', (conn) => {
-                    if (net.connected) { conn.close(); return; }
-                    bindDataConnection(conn);
-                });
-
-                peer.on('error', (err) => {
-                    if (err && err.type === 'unavailable-id') {
-                        createP2PRoom();
+                },
+                () => {
+                    if (!useBackupBroker) {
+                        createP2PRoom(true);
                     } else {
-                        showToast('Не удалось открыть комнату. Проверьте сеть.');
                         teardownP2P(true);
+                        showToast('Не удалось подключиться к облаку. Проверьте интернет.');
                     }
-                });
-            } catch (_) {
-                showToast('Ошибка инициализации WebRTC');
-                teardownP2P(true);
-            }
+                }
+            );
         }
 
         function joinP2PRoom(rawCode) {
             const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-            if (code.length < 4) {
+            if (code.length < 5) {
                 showToast('Введите 6-значный код комнаты друга!');
                 return;
             }
-            if (typeof window.Peer === 'undefined') {
-                showToast('Ожидание загрузки сетевого модуля PeerJS...');
-                setTimeout(() => joinP2PRoom(code), 700);
+            if (typeof window.mqtt === 'undefined') {
+                showToast('Загрузка сетевого модуля...');
+                setTimeout(() => joinP2PRoom(code), 600);
                 return;
             }
 
             teardownP2P(true);
-            net.role = 'guest';
             net.roomCode = code;
             setP2PStatusUI('Подключение...', 'text-sky-300');
 
-            try {
-                const peer = new window.Peer({ debug: 0 });
-                net.peer = peer;
-
-                peer.on('open', () => {
-                    const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
-                    bindDataConnection(conn);
-                });
-
-                peer.on('error', () => {
-                    showToast('Комната не найдена или друг уже вышел');
+            connectRoomTransport(
+                code,
+                'guest',
+                () => {
+                    let attempts = 0;
+                    const sendReq = () => {
+                        if (net.connected) {
+                            clearInterval(net.joinTimer);
+                            return;
+                        }
+                        attempts++;
+                        sendP2P({ type: 'join_req', name: userProfile.name }, true);
+                        if (attempts >= 8) {
+                            clearInterval(net.joinTimer);
+                            if (!net.connected) {
+                                showToast('Хост не отвечает. Проверьте код комнаты!');
+                                teardownP2P(true);
+                            }
+                        }
+                    };
+                    sendReq();
+                    net.joinTimer = setInterval(sendReq, 850);
+                },
+                () => {
                     teardownP2P(true);
-                });
-            } catch (_) {
-                showToast('Не удалось подключиться к комнате');
-                teardownP2P(true);
-            }
+                    showToast('Ошибка сети при входе в комнату');
+                }
+            );
         }
 
-        document.getElementById('p2pCreateRoomBtn').addEventListener('click', createP2PRoom);
+        document.getElementById('p2pCreateRoomBtn').addEventListener('click', () => createP2PRoom(false));
         document.getElementById('p2pJoinRoomBtn').addEventListener('click', () => {
             joinP2PRoom(document.getElementById('p2pJoinCodeInput').value);
         });
@@ -3952,7 +4040,7 @@
 
             if (raw.startsWith('room_')) {
                 const code = raw.slice(5).toUpperCase().replace(/[^A-Z0-9]/g, '');
-                if (code.length >= 4) {
+                if (code.length >= 5) {
                     openMenuSheet('online');
                     document.getElementById('p2pJoinCodeInput').value = code;
                     showToast(`🔗 Подключаемся к комнате друга ${code}...`);
