@@ -1,62 +1,641 @@
-<!-- ... existing code ... -->
-            <!-- ЦЕНТРАЛЬНОЕ КРУПНОЕ ТАБЛО СЧЁТА -->
-            <div class="flex-1 min-w-0 bg-slate-900/95 border border-slate-800 rounded-2xl px-2.5 py-1 flex items-center justify-between gap-2 min-h-[54px]">
-                <!-- Режим Дуэли (Онлайн P2P / Против ИИ / 2 Игрока / Пул-9) -->
-                <div id="hudDuel" class="flex w-full items-center justify-between gap-1.5">
-                    <div id="p1Pill" class="flex-1 min-w-0 px-2 py-1 rounded-xl bg-emerald-500/20 active-turn-ring flex flex-col justify-center gap-0.5 transition">
-                        <div class="flex items-center justify-between gap-1 min-w-0">
-                            <span id="p1Name" class="text-xs sm:text-sm font-extrabold text-white truncate">Вы</span>
-                            <span id="p1Target" class="text-[11px] font-bold text-emerald-300 shrink-0">Открыт</span>
-                        </div>
-                        <div id="p1BallsStrip" class="flex items-center gap-1 h-3 overflow-hidden"></div>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Бильярд 8-Ball PRO</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Telegram Mini App SDK -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <!-- MQTT over WSS для быстрых онлайн-комнат без платного сервера -->
+    <script async src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-deep: #0c0a08;
+            --surface-1: #161310;
+            --surface-2: #1f1b17;
+            --surface-3: #2a241e;
+            --brass: #d6b26e;
+            --brass-bright: #ecd097;
+            --brass-dim: rgba(214, 178, 110, 0.22);
+            --ivory: #f3eee4;
+            --muted: #988e80;
+            --baize: #197a56;
+            --crimson: #d45353;
+        }
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background:
+                radial-gradient(120% 80% at 50% 0%, #1c1611 0%, #0d0b09 55%, #080706 100%);
+            color: var(--ivory);
+            font-family: 'Manrope', system-ui, -apple-system, sans-serif;
+            touch-action: none;
+        }
+        .font-mono-num {
+            font-family: 'JetBrains Mono', ui-monospace, monospace;
+            font-variant-numeric: tabular-nums;
+        }
+        canvas {
+            display: block;
+            touch-action: none;
+        }
+
+        /* Тактильные клубные поверхности */
+        .club-panel {
+            background: linear-gradient(180deg, #1b1713 0%, #13100d 100%);
+            border: 1px solid rgba(214, 178, 110, 0.16);
+            box-shadow:
+                inset 0 1px 0 rgba(255, 244, 224, 0.06),
+                0 10px 26px rgba(0, 0, 0, 0.55);
+        }
+        .club-inset {
+            background: #0f0d0b;
+            border: 1px solid rgba(214, 178, 110, 0.12);
+            box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.72);
+        }
+        .club-btn {
+            background: linear-gradient(180deg, #241f1a 0%, #181411 100%);
+            border: 1px solid rgba(214, 178, 110, 0.18);
+            box-shadow:
+                inset 0 1px 0 rgba(255, 244, 224, 0.07),
+                0 4px 12px rgba(0, 0, 0, 0.45);
+            transition: transform 0.12s ease, border-color 0.18s ease, background 0.18s ease;
+        }
+        .club-btn:active {
+            transform: scale(0.96);
+        }
+        .club-btn-brass {
+            background: linear-gradient(180deg, #e2c182 0%, #b98f49 100%);
+            color: #16110a;
+            border: 1px solid rgba(255, 240, 205, 0.45);
+            box-shadow:
+                inset 0 1px 0 rgba(255, 250, 235, 0.5),
+                0 8px 20px rgba(185, 143, 73, 0.25);
+            transition: transform 0.12s ease, filter 0.15s ease;
+        }
+        .club-btn-brass:active {
+            transform: scale(0.97);
+            filter: brightness(0.95);
+        }
+
+        /* Активный игрок в табло */
+        .turn-pill-active {
+            background: linear-gradient(180deg, rgba(214, 178, 110, 0.14) 0%, rgba(214, 178, 110, 0.04) 100%);
+            border: 1px solid rgba(214, 178, 110, 0.42);
+            position: relative;
+        }
+        .turn-pill-active::after {
+            content: '';
+            position: absolute;
+            left: 10px;
+            right: 10px;
+            bottom: -1px;
+            height: 2px;
+            border-radius: 999px;
+            background: var(--brass-bright);
+            box-shadow: 0 0 10px rgba(236, 208, 151, 0.7);
+        }
+        .turn-pill-idle {
+            background: rgba(12, 10, 8, 0.45);
+            border: 1px solid transparent;
+            opacity: 0.58;
+        }
+
+        /* Прецизионный канал силы удара */
+        .power-track {
+            touch-action: none;
+            background:
+                repeating-linear-gradient(
+                    180deg,
+                    transparent 0px,
+                    transparent 15px,
+                    rgba(214, 178, 110, 0.12) 15px,
+                    rgba(214, 178, 110, 0.12) 16px
+                ),
+                linear-gradient(180deg, #0d0b09 0%, #171310 100%);
+            border: 1px solid rgba(214, 178, 110, 0.2);
+            box-shadow: inset 0 3px 12px rgba(0, 0, 0, 0.85);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .power-track-h {
+            touch-action: none;
+            background:
+                repeating-linear-gradient(
+                    90deg,
+                    transparent 0px,
+                    transparent 18px,
+                    rgba(214, 178, 110, 0.12) 18px,
+                    rgba(214, 178, 110, 0.12) 19px
+                ),
+                linear-gradient(90deg, #171310 0%, #0d0b09 100%);
+            border: 1px solid rgba(214, 178, 110, 0.2);
+            box-shadow: inset 0 3px 12px rgba(0, 0, 0, 0.85);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .power-track.is-canceled,
+        .power-track-h.is-canceled {
+            border-color: rgba(212, 83, 83, 0.75);
+            box-shadow: inset 0 0 18px rgba(212, 83, 83, 0.35);
+        }
+
+        /* Слот битка винта */
+        .cue-socket {
+            background: radial-gradient(circle at 35% 30%, #fffdf8 0%, #ebe3d3 55%, #bfb4a0 100%);
+            box-shadow:
+                inset -3px -4px 8px rgba(40, 30, 20, 0.35),
+                inset 2px 2px 4px rgba(255, 255, 255, 0.9),
+                0 3px 8px rgba(0, 0, 0, 0.65);
+        }
+        .cue-big-sphere {
+            background: radial-gradient(circle at 32% 28%, #ffffff 0%, #f5efe3 45%, #d9ceb9 82%, #a69982 100%);
+            box-shadow:
+                inset -14px -18px 34px rgba(24, 18, 12, 0.42),
+                inset 8px 8px 18px rgba(255, 255, 255, 0.85),
+                0 22px 48px rgba(0, 0, 0, 0.75);
+        }
+
+        /* Нижняя шторка */
+        .sheet-scroll {
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+        }
+        .sheet-scroll::-webkit-scrollbar {
+            width: 3px;
+        }
+        .sheet-scroll::-webkit-scrollbar-thumb {
+            background: rgba(214, 178, 110, 0.28);
+            border-radius: 999px;
+        }
+    </style>
+</head>
+<body class="flex flex-col h-[100dvh] w-full overflow-hidden">
+
+    <!-- ВЕРХНЯЯ КЛУБНАЯ ПАНЕЛЬ (HUD) -->
+    <header class="shrink-0 w-full px-2.5 pt-2 pb-1.5 flex items-center gap-2 z-20 max-w-2xl mx-auto">
+        <!-- Тактильный слот винта битка -->
+        <button id="openSpinBtn" aria-label="Точка удара (винт)" class="club-btn relative shrink-0 w-[52px] h-[52px] rounded-2xl flex items-center justify-center">
+            <div class="cue-socket w-9 h-9 rounded-full relative overflow-hidden">
+                <div class="absolute inset-x-1.5 top-1/2 h-[1px] bg-stone-500/20"></div>
+                <div class="absolute inset-y-1.5 left-1/2 w-[1px] bg-stone-500/20"></div>
+                <div id="miniSpinDot" class="w-2.5 h-2.5 rounded-full bg-[#c93b3b] ring-[1.5px] ring-white/95 shadow-sm absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"></div>
+            </div>
+        </button>
+
+        <!-- ЦЕНТРАЛЬНОЕ ТАБЛО МАТЧА -->
+        <div class="club-panel flex-1 min-w-0 rounded-2xl px-2 py-1.5 flex items-center justify-between gap-1.5 min-h-[52px]">
+            <!-- Режим Дуэли (Онлайн / ИИ / 2 Игрока / Пул-9) -->
+            <div id="hudDuel" class="flex w-full items-center justify-between gap-1.5">
+                <div id="p1Pill" class="turn-pill-active flex-1 min-w-0 px-2.5 py-1 rounded-xl flex flex-col justify-center gap-0.5 transition-all">
+                    <div class="flex items-center justify-between gap-1 min-w-0">
+                        <span id="p1Name" class="text-[12px] sm:text-[13px] font-extrabold text-[#f3eee4] truncate">Вы</span>
+                        <span id="p1Target" class="text-[10px] font-bold text-[#d6b26e] shrink-0">Открыт</span>
                     </div>
-                    <span class="text-[11px] font-black text-slate-500 shrink-0">VS</span>
-                    <div id="p2Pill" class="flex-1 min-w-0 px-2 py-1 rounded-xl bg-slate-800/70 opacity-60 flex flex-col justify-center gap-0.5 transition">
-                        <div class="flex items-center justify-between gap-1 min-w-0">
-                            <span id="p2Name" class="text-xs sm:text-sm font-extrabold text-white truncate">ИИ</span>
-                            <span id="p2Target" class="text-[11px] font-bold text-sky-300 shrink-0">Открыт</span>
-                        </div>
-                        <div id="p2BallsStrip" class="flex items-center gap-1 h-3 overflow-hidden"></div>
+                    <div id="p1BallsStrip" class="flex items-center gap-1 h-3 overflow-hidden"></div>
+                </div>
+
+                <div class="w-[1px] h-7 bg-[#d6b26e]/15 shrink-0"></div>
+
+                <div id="p2Pill" class="turn-pill-idle flex-1 min-w-0 px-2.5 py-1 rounded-xl flex flex-col justify-center gap-0.5 transition-all">
+                    <div class="flex items-center justify-between gap-1 min-w-0">
+                        <span id="p2Name" class="text-[12px] sm:text-[13px] font-extrabold text-[#f3eee4] truncate">ИИ</span>
+                        <span id="p2Target" class="text-[10px] font-bold text-[#988e80] shrink-0">Открыт</span>
+                    </div>
+                    <div id="p2BallsStrip" class="flex items-center gap-1 h-3 overflow-hidden"></div>
+                </div>
+            </div>
+
+            <!-- Режим Трюков -->
+            <div id="hudTrick" class="hidden w-full items-center justify-between gap-2 px-2">
+                <div class="min-w-0">
+                    <div id="trickNameHud" class="text-xs sm:text-sm font-extrabold text-[#ecd097] truncate">Трюк 1/5</div>
+                    <div id="trickTargetsHud" class="text-[11px] font-semibold text-[#988e80]">Целей: 2</div>
+                </div>
+                <div class="shrink-0 text-right pl-2 border-l border-[#d6b26e]/15">
+                    <div class="text-[9px] font-bold text-[#988e80] uppercase tracking-wider">Ударов</div>
+                    <div id="trickShotsHud" class="font-mono-num text-lg font-extrabold text-[#f3eee4] leading-none mt-0.5">2</div>
+                </div>
+            </div>
+
+            <!-- Режим Стол дня / Блиц-вызов -->
+            <div id="hudBlitz" class="hidden w-full items-center justify-between gap-2 px-2">
+                <div class="min-w-0">
+                    <div id="blitzTitleHud" class="text-xs sm:text-sm font-extrabold text-[#ecd097] truncate">Стол дня</div>
+                    <div id="blitzTargetHud" class="text-[11px] font-semibold text-[#988e80] truncate">Осталось шаров: 7</div>
+                </div>
+                <div class="shrink-0 text-right pl-2 border-l border-[#d6b26e]/15">
+                    <div class="text-[9px] font-bold text-[#988e80] uppercase tracking-wider">Удары</div>
+                    <div id="blitzShotsHud" class="font-mono-num text-lg font-extrabold text-[#d6b26e] leading-none mt-0.5">0</div>
+                </div>
+            </div>
+
+            <!-- Режим Соло Аркада -->
+            <div id="hudSolo" class="hidden w-full items-center justify-between gap-2 px-2">
+                <div>
+                    <div class="text-[9px] font-bold text-[#988e80] uppercase tracking-wider">Очки</div>
+                    <div id="soloScoreHud" class="font-mono-num text-base font-extrabold text-[#ecd097] leading-none mt-0.5">0</div>
+                </div>
+                <div class="text-center px-2.5 py-0.5 rounded-lg bg-[#d6b26e]/10 border border-[#d6b26e]/20">
+                    <div class="text-[9px] font-bold text-[#988e80] uppercase tracking-wider">Серия</div>
+                    <div id="soloComboHud" class="font-mono-num text-sm font-extrabold text-[#f3eee4] leading-none mt-0.5">x1</div>
+                </div>
+                <div class="text-right">
+                    <div class="text-[9px] font-bold text-[#988e80] uppercase tracking-wider">Рекорд</div>
+                    <div id="soloBestHud" class="font-mono-num text-base font-extrabold text-[#f3eee4] leading-none mt-0.5">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Кнопка Меню (лаконичные латунные линии) -->
+        <button id="openMenuBtn" aria-label="Меню" class="club-btn relative shrink-0 w-[52px] h-[52px] rounded-2xl flex flex-col items-center justify-center gap-1.5">
+            <span id="onlineDotBadge" class="hidden absolute top-2 right-2 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#181411]"></span>
+            <span class="w-5 h-[2px] rounded-full bg-[#ecd097]"></span>
+            <span class="w-5 h-[2px] rounded-full bg-[#f3eee4]/80"></span>
+            <span class="w-3.5 h-[2px] rounded-full bg-[#988e80] self-start ml-[15px]"></span>
+        </button>
+    </header>
+
+    <!-- ОСНОВНАЯ ИГРОВАЯ ОБЛАСТЬ -->
+    <main id="playWorkspace" class="flex-1 min-h-0 w-full max-w-2xl mx-auto px-2.5 pb-2.5 flex items-stretch gap-2 relative overflow-hidden">
+        <!-- Контейнер холста стола -->
+        <div id="canvasHost" class="flex-1 min-w-0 min-h-0 relative flex items-center justify-center rounded-[22px] overflow-hidden">
+            <canvas id="poolCanvas" class="rounded-[18px] shadow-[0_18px_45px_rgba(0,0,0,0.75)]"></canvas>
+
+            <!-- Статус-баннер сверху стола -->
+            <div id="statusBanner" class="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-[#120f0c]/92 border border-[#d6b26e]/30 text-xs font-bold text-[#f3eee4] shadow-xl whitespace-nowrap max-w-[92%] truncate transition-opacity duration-300 opacity-0 backdrop-blur-md">
+                Ваш ход
+            </div>
+
+            <!-- Таймер хода в онлайне -->
+            <div id="turnTimerBadge" class="hidden pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-1 rounded-xl bg-[#120f0c]/90 border border-[#d6b26e]/35 font-mono-num text-[11px] font-bold text-[#ecd097] shadow-lg backdrop-blur-md">
+                35s
+            </div>
+
+            <!-- Нижние плавающие кнопки на столе -->
+            <div id="tableActionRow" class="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
+                <button id="replayBtn" class="hidden pointer-events-auto px-3 py-2 rounded-xl bg-[#14110e]/90 border border-[#d6b26e]/40 text-[#ecd097] text-[11px] font-extrabold shadow-lg active:scale-95 transition flex items-center gap-1.5 backdrop-blur-md">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    <span>Повтор 0.5×</span>
+                </button>
+                <div id="onlineReactBar" class="hidden pointer-events-auto ml-auto flex items-center gap-0.5 bg-[#14110e]/90 border border-[#d6b26e]/25 rounded-xl p-1 shadow-lg backdrop-blur-md">
+                    <button class="reactBtn w-8 h-8 rounded-lg hover:bg-white/10 active:scale-90 text-sm transition" data-emoji="👏">👏</button>
+                    <button class="reactBtn w-8 h-8 rounded-lg hover:bg-white/10 active:scale-90 text-sm transition" data-emoji="🔥">🔥</button>
+                    <button class="reactBtn w-8 h-8 rounded-lg hover:bg-white/10 active:scale-90 text-sm transition" data-emoji="😅">😅</button>
+                    <button class="reactBtn w-8 h-8 rounded-lg hover:bg-white/10 active:scale-90 text-sm transition" data-emoji="🎯">🎯</button>
+                </div>
+            </div>
+
+            <!-- Всплывающий тост -->
+            <div id="toastBox" class="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 px-4 py-2 rounded-2xl bg-[#1b1713]/95 border border-[#d6b26e]/45 text-[#f3eee4] text-xs font-bold shadow-2xl opacity-0 transition-opacity duration-200 whitespace-nowrap backdrop-blur-md">
+                Уведомление
+            </div>
+        </div>
+
+        <!-- ПРАВЫЙ ПРЕЦИЗИОННЫЙ РЕГУЛЯТОР СИЛЫ (54 px) -->
+        <div id="sliderWrapV" class="shrink-0 w-[54px] flex flex-col items-center justify-between py-0.5">
+            <div class="text-[9px] font-extrabold text-[#988e80] uppercase tracking-[0.14em]">Сила</div>
+            <div id="powerTrackV" class="power-track relative w-full flex-1 my-1.5 rounded-2xl overflow-hidden flex flex-col items-center">
+                <!-- Тёплое золотисто-янтарное заполнение -->
+                <div id="powerFillV" class="absolute top-0 left-0 right-0 h-0 bg-gradient-to-b from-[#d6b26e]/35 via-[#d69848]/55 to-[#c94a4a]/75 transition-none"></div>
+                <!-- Тактильный шафт кия (бегунок) -->
+                <div id="powerKnobV" class="relative z-10 w-8 h-16 mt-2 rounded-xl bg-gradient-to-b from-[#f3eee4] via-[#d7b377] to-[#7a4b22] border border-[#fff6e5]/60 shadow-[0_6px_14px_rgba(0,0,0,0.65)] flex flex-col items-center justify-start pt-1 pointer-events-none">
+                    <div class="w-4 h-1.5 rounded-full bg-[#3898c8] mb-1 shadow-inner"></div>
+                    <div class="w-3 h-[1px] bg-black/25 mb-1.5"></div>
+                    <div class="w-1 h-7 rounded-full bg-black/25"></div>
+                </div>
+                <!-- Подсказка отмены внизу канала -->
+                <div class="mt-auto mb-2 z-10 flex flex-col items-center gap-0.5 text-[#988e80]/70 pointer-events-none">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M7 14l5 5 5-5"/></svg>
+                    <span class="text-[8px] font-bold uppercase tracking-wider">← отм</span>
+                </div>
+            </div>
+            <div id="pctV" class="font-mono-num text-[11px] font-bold text-[#ecd097]">0%</div>
+        </div>
+    </main>
+
+    <!-- НИЖНИЙ ГОРИЗОНТАЛЬНЫЙ РЕГУЛЯТОР СИЛЫ -->
+    <div id="sliderWrapH" class="hidden shrink-0 w-full max-w-2xl mx-auto px-2.5 pb-2.5 pt-0.5 flex items-center gap-2">
+        <div id="pctH" class="w-11 text-center font-mono-num text-xs font-bold text-[#ecd097]">0%</div>
+        <div id="powerTrackH" class="power-track-h relative flex-1 h-[52px] rounded-2xl overflow-hidden flex items-center justify-end pr-2">
+            <div id="powerFillH" class="absolute top-0 bottom-0 right-0 w-0 bg-gradient-to-l from-[#d6b26e]/35 via-[#d69848]/55 to-[#c94a4a]/75"></div>
+            <div class="mr-auto ml-3 z-10 text-[10px] font-bold text-[#988e80] tracking-wide pointer-events-none">← Тяните влево • вверх — отмена</div>
+            <div id="powerKnobH" class="relative z-10 h-8 w-16 rounded-xl bg-gradient-to-l from-[#f3eee4] via-[#d7b377] to-[#7a4b22] border border-[#fff6e5]/60 shadow-[0_4px_12px_rgba(0,0,0,0.65)] flex items-center justify-end pr-1 pointer-events-none">
+                <div class="h-4 w-1.5 rounded-full bg-[#3898c8]"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО ВЫБОРА ВИНТА (Свет софита на битке) -->
+    <div id="spinOverlay" class="hidden fixed inset-0 z-40 bg-[#080706]/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="club-panel w-full max-w-xs rounded-[28px] p-5 flex flex-col items-center gap-4">
+            <div class="w-full flex items-center justify-between">
+                <div>
+                    <h3 class="text-[15px] font-extrabold text-[#f3eee4] tracking-tight">Точка удара</h3>
+                    <p id="spinLabelText" class="text-xs font-bold text-[#d6b26e] mt-0.5">Центр (без винта)</p>
+                </div>
+                <button id="closeSpinBtn" class="club-btn w-9 h-9 rounded-xl text-[#988e80] hover:text-[#f3eee4] flex items-center justify-center">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <div class="p-3 rounded-full club-inset">
+                <div id="spinBallPad" class="cue-big-sphere relative w-[212px] h-[212px] rounded-full cursor-pointer touch-none">
+                    <div class="absolute inset-x-7 top-1/2 h-[1px] bg-stone-700/20 pointer-events-none"></div>
+                    <div class="absolute inset-y-7 left-1/2 w-[1px] bg-stone-700/20 pointer-events-none"></div>
+                    <div class="absolute inset-[34px] rounded-full border border-dashed border-stone-700/25 pointer-events-none"></div>
+                    <span class="absolute top-3 left-1/2 -translate-x-1/2 text-[9px] font-extrabold tracking-[0.14em] text-stone-600/75 pointer-events-none">НАКАТ</span>
+                    <span class="absolute bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-extrabold tracking-[0.14em] text-stone-600/75 pointer-events-none">ОТТЯЖКА</span>
+                    <div id="bigSpinDot" class="w-7 h-7 rounded-full bg-[#c93b3b] ring-[3px] ring-white shadow-lg absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"></div>
+                </div>
+            </div>
+
+            <button id="resetSpinBtn" class="club-btn w-full h-11 rounded-2xl text-[#f3eee4] font-bold text-xs tracking-wide uppercase">
+                Сбросить в центр
+            </button>
+        </div>
+    </div>
+
+    <!-- НИЖНЯЯ ШТОРКА МЕНЮ (Клубный каталог) -->
+    <div id="menuSheet" class="hidden fixed inset-0 z-50 bg-[#080706]/80 backdrop-blur-sm flex items-end justify-center">
+        <div class="w-full max-w-xl bg-[#13100d] border-t border-[#d6b26e]/25 rounded-t-[28px] max-h-[88dvh] flex flex-col shadow-[0_-16px_50px_rgba(0,0,0,0.85)]">
+            <!-- Латунный бегунок шторки -->
+            <div class="w-10 h-1 rounded-full bg-[#d6b26e]/30 mx-auto mt-2.5"></div>
+
+            <!-- Шапка шторки -->
+            <div class="shrink-0 px-4 pt-2.5 pb-3 border-b border-[#d6b26e]/12 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-[#d6b26e]/15 border border-[#d6b26e]/35 flex items-center justify-center font-mono-num text-xs font-extrabold text-[#ecd097]">8</div>
+                    <div>
+                        <div class="text-[15px] font-extrabold text-[#f3eee4] leading-tight tracking-tight">Бильярдный клуб</div>
+                        <div class="text-[10px] font-semibold text-[#988e80] uppercase tracking-[0.12em]">8-Ball & 9-Ball Pro</div>
                     </div>
                 </div>
-<!-- ... existing code ... -->
+                <div class="flex items-center gap-2">
+                    <div id="menuCoinsPill" class="px-3 py-1.5 rounded-xl club-inset font-mono-num text-xs font-extrabold text-[#ecd097]">250 🪙</div>
+                    <button id="closeMenuBtn" class="club-btn w-9 h-9 rounded-xl text-[#988e80] flex items-center justify-center">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Сегментированные вкладки меню -->
+            <div class="shrink-0 px-3.5 pt-2.5 pb-2">
+                <div class="grid grid-cols-4 gap-1 p-1 rounded-2xl club-inset">
+                    <button class="menuTabBtn h-9 rounded-xl text-xs font-extrabold transition" data-tab="modes">Столы</button>
+                    <button class="menuTabBtn h-9 rounded-xl text-xs font-extrabold transition" data-tab="online">Онлайн</button>
+                    <button class="menuTabBtn h-9 rounded-xl text-xs font-extrabold transition" data-tab="shop">Арсенал</button>
+                    <button class="menuTabBtn h-9 rounded-xl text-xs font-extrabold transition" data-tab="profile">Профиль</button>
+                </div>
+            </div>
+
+            <!-- Содержимое вкладок -->
+            <div class="flex-1 sheet-scroll px-3.5 pb-5 pt-1 space-y-3.5">
                 <!-- ВКЛАДКА 1: РЕЖИМЫ ИГРЫ -->
                 <div id="tabPanelModes" class="space-y-3">
-                    <button id="restartMatchBtn" class="w-full h-[54px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-black text-base shadow-lg active:scale-95 transition flex items-center justify-center gap-2">
-                        <span>🔄 Начать партию заново</span>
+                    <button id="restartMatchBtn" class="club-btn-brass w-full h-12 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                        <span>Начать партию заново</span>
                     </button>
 
-                    <!-- Новые быстрые режимы: Стол дня и Пул-9 -->
+                    <!-- Быстрые режимы: Стол дня и Пул-9 -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button id="pickDailyBtn" class="p-3.5 rounded-2xl bg-gradient-to-br from-amber-500/20 to-orange-600/15 hover:from-amber-500/30 border border-amber-400/50 text-left transition active:scale-95">
-                            <div class="flex items-center justify-between gap-1">
-                                <span class="text-base font-black text-amber-300">📅 Стол дня</span>
-                                <span id="dailyStatusBadge" class="px-2 py-0.5 rounded-lg bg-amber-400/20 text-amber-200 text-[11px] font-black">+200 🪙</span>
+                        <button id="pickDailyBtn" class="club-btn p-3.5 rounded-2xl text-left flex flex-col justify-between gap-1.5">
+                            <div class="flex items-center justify-between gap-2 w-full">
+                                <span class="text-sm font-extrabold text-[#ecd097]">Стол дня</span>
+                                <span id="dailyStatusBadge" class="px-2 py-0.5 rounded-lg bg-[#d6b26e]/15 border border-[#d6b26e]/30 font-mono-num text-[10px] font-bold text-[#ecd097]">+200 🪙</span>
                             </div>
-                            <div class="text-xs sm:text-sm text-slate-300 mt-0.5">Единый челлендж на сегодня</div>
+                            <div class="text-xs text-[#988e80] leading-snug">Единая расстановка на сегодня для всех игроков</div>
                         </button>
-                        <button id="pick9BallBtn" class="p-3.5 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-600/15 hover:from-sky-500/30 border border-sky-400/50 text-left transition active:scale-95">
-                            <div class="text-base font-black text-sky-300">🎱 Пул-9 (Быстрый)</div>
-                            <div class="text-xs sm:text-sm text-slate-300 mt-0.5">Бейте по порядку до 9-ки</div>
+                        <button id="pick9BallBtn" class="club-btn p-3.5 rounded-2xl text-left flex flex-col justify-between gap-1.5">
+                            <div class="flex items-center justify-between gap-2 w-full">
+                                <span class="text-sm font-extrabold text-[#f3eee4]">Пул-9</span>
+                                <span class="px-2 py-0.5 rounded-lg bg-[#197a56]/25 border border-[#197a56]/50 text-[10px] font-bold text-emerald-300">Быстрый</span>
+                            </div>
+                            <div class="text-xs text-[#988e80] leading-snug">Динамичная партия по порядку от 1 до 9</div>
                         </button>
                     </div>
 
                     <!-- Против ИИ -->
-<!-- ... existing code ... -->
-                    <!-- Крупные карточки статистики -->
-                    <div class="p-3.5 rounded-2xl bg-gradient-to-r from-slate-800 to-slate-800/70 border border-amber-400/30 flex items-center justify-between">
+                    <div class="club-inset p-3 rounded-2xl space-y-2.5">
+                        <div class="flex items-center justify-between px-0.5">
+                            <span class="text-[11px] font-extrabold text-[#988e80] uppercase tracking-[0.12em]">Пул-8 против ИИ</span>
+                            <span class="text-[10px] font-semibold text-[#988e80]">Уровень соперника</span>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button class="aiPickBtn h-12 rounded-xl club-btn text-xs font-extrabold text-[#f3eee4]" data-level="rookie">Новичок<br><span class="font-mono-num text-[10px] text-[#d6b26e]">+100 🪙</span></button>
+                            <button class="aiPickBtn h-12 rounded-xl club-btn text-xs font-extrabold text-[#f3eee4]" data-level="amateur">Любитель<br><span class="font-mono-num text-[10px] text-[#d6b26e]">+200 🪙</span></button>
+                            <button class="aiPickBtn h-12 rounded-xl club-btn text-xs font-extrabold text-[#f3eee4]" data-level="pro">Профи<br><span class="font-mono-num text-[10px] text-[#d6b26e]">+350 🪙</span></button>
+                        </div>
+                    </div>
+
+                    <!-- 2 Игрока и Соло -->
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button id="pick2PBtn" class="club-btn p-3.5 rounded-2xl text-left">
+                            <div class="text-sm font-extrabold text-[#f3eee4]">2 Игрока</div>
+                            <div class="text-[11px] text-[#988e80] mt-0.5">На одном экране</div>
+                        </button>
+                        <button id="pickSoloBtn" class="club-btn p-3.5 rounded-2xl text-left">
+                            <div class="text-sm font-extrabold text-[#f3eee4]">Соло Аркада</div>
+                            <div class="text-[11px] text-[#988e80] mt-0.5">На очки и серию</div>
+                        </button>
+                    </div>
+
+                    <!-- Трюковые удары -->
+                    <div class="club-inset p-3 rounded-2xl space-y-2">
+                        <div class="text-[11px] font-extrabold text-[#d6b26e] uppercase tracking-[0.12em] px-0.5">Трюковые задачи</div>
+                        <div id="tricksList" class="grid grid-cols-1 gap-2"></div>
+                    </div>
+                </div>
+
+                <!-- ВКЛАДКА 2: ОНЛАЙН С ДРУГОМ -->
+                <div id="tabPanelOnline" class="hidden space-y-3">
+                    <div class="club-panel p-4 rounded-2xl space-y-3.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <div>
+                                <div class="text-sm font-extrabold text-[#f3eee4]">Приватный стол 1-на-1</div>
+                                <div id="p2pStatusText" class="text-xs font-semibold text-[#988e80] mt-0.5">Не подключено</div>
+                            </div>
+                            <button id="disconnectP2PBtn" class="hidden px-3 py-1.5 rounded-xl bg-[#d45353]/15 border border-[#d45353]/40 text-[#f08c8c] text-xs font-extrabold active:scale-95">Выйти</button>
+                        </div>
+
+                        <div id="hostRoomBox" class="space-y-2.5">
+                            <button id="createRoomBtn" class="club-btn-brass w-full h-12 rounded-2xl font-extrabold text-sm">
+                                Открыть приватную комнату
+                            </button>
+
+                            <div id="activeRoomInfo" class="hidden p-3.5 rounded-2xl club-inset space-y-3">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-xs font-semibold text-[#988e80]">Код приглашения</span>
+                                    <span id="roomCodeDisplay" class="font-mono-num text-xl font-extrabold tracking-[0.2em] text-[#ecd097]">000000</span>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <button id="inviteTgBtn" class="club-btn-brass h-10 rounded-xl text-xs font-extrabold">Пригласить в TG</button>
+                                    <button id="copyRoomBtn" class="club-btn h-10 rounded-xl text-[#f3eee4] text-xs font-bold">Копировать код</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Вход по коду -->
+                        <div class="pt-3 border-t border-[#d6b26e]/12 flex gap-2">
+                            <input id="joinCodeInput" type="text" maxlength="6" inputmode="numeric" placeholder="Код комнаты (6 цифр)" class="flex-1 h-11 px-3.5 rounded-xl club-inset text-[#f3eee4] font-mono-num font-bold text-sm tracking-widest outline-none focus:border-[#d6b26e]/60 placeholder:font-sans placeholder:tracking-normal placeholder:text-[#988e80]/60">
+                            <button id="joinRoomBtn" class="club-btn px-5 h-11 rounded-xl text-[#ecd097] font-extrabold text-xs uppercase tracking-wider">Войти</button>
+                        </div>
+                    </div>
+
+                    <!-- Асинхронный Блиц-вызов -->
+                    <div class="club-inset p-4 rounded-2xl space-y-2.5">
+                        <div class="text-sm font-extrabold text-[#ecd097]">Блиц-вызов на рекорд</div>
+                        <p class="text-xs text-[#988e80] leading-relaxed">Зачистите 6 шаров за минимум ударов и отправьте ссылку другу — у него откроется точно такая же позиция.</p>
+                        <button id="startBlitzBtn" class="club-btn w-full h-11 rounded-xl text-[#f3eee4] font-extrabold text-xs uppercase tracking-wider">
+                            Начать Блиц-вызов
+                        </button>
+                    </div>
+
+                    <!-- Настройка ссылки бота -->
+                    <div class="p-3.5 rounded-2xl club-inset space-y-2">
+                        <div class="text-[11px] font-semibold text-[#988e80]">Путь вашего TG Mini App (необязательно: my_bot/app)</div>
+                        <div class="flex gap-2">
+                            <input id="tgBotPathInput" type="text" placeholder="my_billiards_bot/app" class="flex-1 h-10 px-3 rounded-xl bg-[#181411] border border-[#d6b26e]/15 text-xs text-[#f3eee4] outline-none focus:border-[#d6b26e]/50">
+                            <button id="saveBotPathBtn" class="club-btn px-4 h-10 rounded-xl text-[#ecd097] text-xs font-extrabold">Ок</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ВКЛАДКА 3: АРСЕНАЛ (МАГАЗИН) -->
+                <div id="tabPanelShop" class="hidden space-y-4">
+                    <div class="space-y-2">
+                        <div class="text-[11px] font-extrabold text-[#988e80] uppercase tracking-[0.12em] px-0.5">Турнирное сукно</div>
+                        <div id="shopClothsGrid" class="grid grid-cols-2 gap-2.5"></div>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="text-[11px] font-extrabold text-[#988e80] uppercase tracking-[0.12em] px-0.5">Бильярдные кии</div>
+                        <div id="shopCuesGrid" class="grid grid-cols-2 gap-2.5"></div>
+                    </div>
+                </div>
+
+                <!-- ВКЛАДКА 4: ПРОФИЛЬ И УДОБСТВО -->
+                <div id="tabPanelProfile" class="hidden space-y-3">
+                    <div class="club-panel p-4 rounded-2xl flex items-center justify-between">
                         <div>
-                            <div class="text-xs font-bold text-slate-400">Ваш ранг игрока</div>
-                            <div id="statRankVal" class="text-lg font-black text-amber-300 mt-0.5">🥉 Новичок</div>
+                            <div class="text-[11px] font-semibold text-[#988e80]">Ранг в клубе</div>
+                            <div id="statRankVal" class="text-base font-extrabold text-[#ecd097] mt-0.5">🥉 Новичок</div>
                         </div>
                         <div class="text-right">
-                            <div class="text-xs font-bold text-slate-400">Серия «Стол дня»</div>
-                            <div id="statStreakVal" class="text-lg font-black text-emerald-400 mt-0.5">🔥 0 дн.</div>
+                            <div class="text-[11px] font-semibold text-[#988e80]">Серия «Стол дня»</div>
+                            <div id="statStreakVal" class="font-mono-num text-base font-extrabold text-emerald-400 mt-0.5">🔥 0 дн.</div>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-2 gap-2.5">
-<!-- ... existing code ... -->
+                        <div class="club-inset p-3.5 rounded-2xl">
+                            <div class="text-[11px] font-semibold text-[#988e80]">Побед</div>
+                            <div id="statWinsVal" class="font-mono-num text-xl font-extrabold text-[#f3eee4] mt-0.5">0</div>
+                        </div>
+                        <div class="club-inset p-3.5 rounded-2xl">
+                            <div class="text-[11px] font-semibold text-[#988e80]">Забито шаров</div>
+                            <div id="statBallsVal" class="font-mono-num text-xl font-extrabold text-[#ecd097] mt-0.5">0</div>
+                        </div>
+                        <div class="club-inset p-3.5 rounded-2xl">
+                            <div class="text-[11px] font-semibold text-[#988e80]">Рекорд Соло</div>
+                            <div id="statBestVal" class="font-mono-num text-xl font-extrabold text-[#f3eee4] mt-0.5">0</div>
+                        </div>
+                        <div class="club-inset p-3.5 rounded-2xl">
+                            <div class="text-[11px] font-semibold text-[#988e80]">Синхронизация</div>
+                            <div id="statCloudVal" class="text-xs font-extrabold text-[#d6b26e] mt-2">Локально</div>
+                        </div>
+                    </div>
+
+                    <div class="club-inset p-4 rounded-2xl space-y-3.5">
+                        <div class="text-[11px] font-extrabold text-[#988e80] uppercase tracking-[0.12em]">Эргономика</div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-[#f3eee4]">Регулятор силы</span>
+                            <div class="flex bg-[#161310] p-1 rounded-xl border border-[#d6b26e]/15">
+                                <button id="sliderPosRightBtn" class="px-3 py-1.5 rounded-lg text-xs font-extrabold">Справа</button>
+                                <button id="sliderPosBottomBtn" class="px-3 py-1.5 rounded-lg text-xs font-extrabold">Снизу</button>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-[#f3eee4]">Звуки стола и кия</span>
+                            <button id="toggleSoundBtn" class="club-btn px-4 py-1.5 rounded-xl text-[#ecd097] text-xs font-extrabold">Вкл</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО РЕЗУЛЬТАТА ПАРТИИ -->
+    <div id="resultModal" class="hidden fixed inset-0 z-50 bg-[#080706]/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="club-panel w-full max-w-sm rounded-[28px] p-6 text-center space-y-4">
+            <div class="w-16 h-16 mx-auto rounded-2xl club-inset flex items-center justify-center text-3xl" id="resEmoji">🏆</div>
+            <div class="space-y-1">
+                <h2 id="resTitle" class="text-xl font-extrabold text-[#f3eee4] tracking-tight">Победа!</h2>
+                <p id="resDesc" class="text-xs text-[#988e80] leading-relaxed">Отличная партия!</p>
+            </div>
+            <div id="resRewardPill" class="hidden inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#d6b26e]/15 border border-[#d6b26e]/40 font-mono-num text-[#ecd097] font-extrabold text-sm">
+                +200 🪙
+            </div>
+            <div class="flex flex-col gap-2 pt-1">
+                <button id="resPrimaryBtn" class="club-btn-brass w-full h-12 rounded-2xl font-extrabold text-sm">
+                    Играть ещё
+                </button>
+                <button id="resShareBtn" class="club-btn w-full h-11 rounded-2xl text-[#ecd097] font-extrabold text-xs uppercase tracking-wider">
+                    Поделиться / Вызвать друга
+                </button>
+                <button id="resMenuBtn" class="w-full h-10 rounded-xl text-[#988e80] hover:text-[#f3eee4] font-bold text-xs transition">
+                    Вернуться в меню
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (() => {
+        'use strict';
+
+        /* =====================================================================
+           1. TELEGRAM MINI APP SDK & ОБЛАЧНОЕ ХРАНИЛИЩЕ
+        ===================================================================== */
+        const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+        if (tg) {
+            try {
+                tg.ready();
+                tg.expand();
+                if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
+                if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#0c0a08');
+                if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#0c0a08');
+            } catch (_) {}
+        }
+
+        function haptic(kind, val) {
+            if (!tg || !tg.HapticFeedback) return;
+            try {
+                if (kind === 'impact') tg.HapticFeedback.impactOccurred(val || 'light');
+                else if (kind === 'notify') tg.HapticFeedback.notificationOccurred(val || 'success');
+                else if (kind === 'select') tg.HapticFeedback.selectionChanged();
+            } catch (_) {}
+        }
+
+        const userProfile = {
+            name: (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name)
+                ? String(tg.initDataUnsafe.user.first_name).slice(0, 14)
+                : 'Вы'
+        };
+
         const DEFAULT_DATA = {
             coins: 250,
             wins: 0,
@@ -90,7 +669,129 @@
             const day = String(d.getDate()).padStart(2, '0');
             return `${y}${m}${day}`;
         }
-// ... existing code ...
+
+        const STORAGE_KEY = 'billiards_8ball_pro_v4';
+        const hasCloudSupport = !!(
+            tg &&
+            tg.CloudStorage &&
+            typeof tg.CloudStorage.getItem === 'function' &&
+            (!tg.isVersionAtLeast || tg.isVersionAtLeast('6.9'))
+        );
+
+        const store = {
+            data: { ...DEFAULT_DATA },
+            cloud: hasCloudSupport,
+            load(onDone) {
+                try {
+                    const localRaw = localStorage.getItem(STORAGE_KEY);
+                    if (localRaw) this.data = { ...DEFAULT_DATA, ...JSON.parse(localRaw) };
+                } catch (_) {}
+
+                let finished = false;
+                const doneOnce = () => {
+                    if (finished) return;
+                    finished = true;
+                    if (onDone) onDone();
+                };
+
+                if (this.cloud) {
+                    const fallbackTimer = setTimeout(doneOnce, 450);
+                    try {
+                        tg.CloudStorage.getItem(STORAGE_KEY, (err, val) => {
+                            clearTimeout(fallbackTimer);
+                            if (!err && val) {
+                                try {
+                                    const parsed = JSON.parse(val);
+                                    this.data = { ...DEFAULT_DATA, ...parsed };
+                                    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+                                } catch (_) {}
+                            }
+                            doneOnce();
+                        });
+                        return;
+                    } catch (_) {
+                        clearTimeout(fallbackTimer);
+                        this.cloud = false;
+                    }
+                }
+                doneOnce();
+            },
+            save() {
+                const raw = JSON.stringify(this.data);
+                try { localStorage.setItem(STORAGE_KEY, raw); } catch (_) {}
+                if (this.cloud) {
+                    try { tg.CloudStorage.setItem(STORAGE_KEY, raw); } catch (_) {}
+                }
+            },
+            addCoins(amount) {
+                if (!amount) return;
+                this.data.coins = Math.max(0, (this.data.coins || 0) + amount);
+                this.save();
+                syncBalancesUI();
+            }
+        };
+
+        /* =====================================================================
+           2. ПРОЦЕДУРНЫЙ ЗВУКОВОЙ СИНТЕЗАТОР (WEB AUDIO API)
+        ===================================================================== */
+        class PoolAudio {
+            constructor() { this.ctx = null; }
+            unlock() {
+                if (!this.ctx) {
+                    const AC = window.AudioContext || window.webkitAudioContext;
+                    if (AC) this.ctx = new AC();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+            hit(intensity = 0.5) {
+                if (!store.data.sound || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const vol = Math.min(0.42, Math.max(0.03, intensity * 0.36));
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(1650 + intensity * 700, now);
+                osc.frequency.exponentialRampToValueAtTime(340, now + 0.032);
+                gain.gain.setValueAtTime(vol, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.04);
+            }
+            cushion(intensity = 0.5) {
+                if (!store.data.sound || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const vol = Math.min(0.28, Math.max(0.02, intensity * 0.24));
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(165, now);
+                osc.frequency.exponentialRampToValueAtTime(58, now + 0.065);
+                gain.gain.setValueAtTime(vol, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.075);
+            }
+            cueStrike(power = 0.6) {
+                if (!store.data.sound || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(280 + power * 240, now);
+                osc.frequency.exponentialRampToValueAtTime(85, now + 0.055);
+                gain.gain.setValueAtTime(0.14 + power * 0.22, now);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.065);
+            }
             pocket(isFoul = false) {
                 if (!store.data.sound || !this.ctx) return;
                 const now = this.ctx.currentTime;
@@ -101,7 +802,6 @@
                     osc.frequency.setValueAtTime(220, now);
                     osc.frequency.linearRampToValueAtTime(115, now + 0.22);
                 } else {
-                    // Мягкий глухой перекат в сетку лузы
                     osc.frequency.setValueAtTime(240, now);
                     osc.frequency.exponentialRampToValueAtTime(95, now + 0.14);
                     const chime = this.ctx.createOscillator();
@@ -164,7 +864,161 @@
             }
         }
         const sfx = new PoolAudio();
-// ... existing code ...
+
+        /* =====================================================================
+           3. КАТАЛОГИ СКИНОВ, ТРЮКОВ И ПАЛИТРА ШАРОВ
+        ===================================================================== */
+        const CLOTHS = {
+            classic: { id: 'classic', name: 'Классика', price: 0,   c1: '#0f7a53', c2: '#095238', rail: '#4a2511', railHi: '#783c1c' },
+            tourney: { id: 'tourney', name: 'Турнир Синий', price: 300, c1: '#14629e', c2: '#0b3d66', rail: '#262b38', railHi: '#41495e' },
+            royal:   { id: 'royal',   name: 'Бордо Люкс', price: 500, c1: '#881b35', c2: '#540e1f', rail: '#361910', railHi: '#612d1d' },
+            cyber:   { id: 'cyber',   name: 'Неон Тёмный', price: 750, c1: '#1e293b', c2: '#0f172a', rail: '#090d16', railHi: '#0284c7' }
+        };
+
+        const CUES = {
+            wood:   { id: 'wood',   name: 'Клён Стандарт', price: 0,   aimLen: 260, c1: '#f6d5a6', c2: '#8a4c1d', grip: '#1e293b' },
+            carbon: { id: 'carbon', name: 'Карбон Про',    price: 350, aimLen: 360, c1: '#cbd5e1', c2: '#334155', grip: '#0f172a' },
+            gold:   { id: 'gold',   name: 'Золотой Мастер',price: 600, aimLen: 440, c1: '#fef08a', c2: '#b45309', grip: '#451a03' },
+            laser:  { id: 'laser',  name: 'Кибер Лазер',   price: 900, aimLen: 560, c1: '#7dd3fc', c2: '#0369a1', grip: '#082f49' }
+        };
+
+        const BALL_PALETTE = {
+            0: '#f8fafc',
+            1: '#facc15', 2: '#2563eb', 3: '#dc2626', 4: '#7c3aed',
+            5: '#ea580c', 6: '#16a34a', 7: '#991b1b', 8: '#111827',
+            9: '#facc15', 10: '#2563eb', 11: '#dc2626', 12: '#7c3aed',
+            13: '#ea580c', 14: '#16a34a', 15: '#991b1b'
+        };
+
+        const TRICKS = [
+            {
+                id: 1, title: 'Прямой выстрел', shots: 2, reward: 120,
+                cue: [270, 720],
+                targets: [[1, 270, 320], [2, 145, 190]],
+                blocks: []
+            },
+            {
+                id: 2, title: 'Обход барьера', shots: 2, reward: 160,
+                cue: [270, 740],
+                targets: [[3, 270, 210]],
+                blocks: [{ x: 185, y: 455, w: 170, h: 28 }]
+            },
+            {
+                id: 3, title: 'Двойная вилка', shots: 2, reward: 200,
+                cue: [270, 690],
+                targets: [[4, 155, 220], [5, 385, 220]],
+                blocks: [{ x: 245, y: 380, w: 50, h: 120 }]
+            },
+            {
+                id: 4, title: 'Коридор снайпера', shots: 3, reward: 250,
+                cue: [130, 760],
+                targets: [[6, 400, 195], [9, 130, 200]],
+                blocks: [
+                    { x: 56, y: 460, w: 180, h: 26 },
+                    { x: 304, y: 330, w: 180, h: 26 }
+                ]
+            },
+            {
+                id: 5, title: 'Королевская восьмёрка', shots: 3, reward: 320,
+                cue: [270, 780],
+                targets: [[1, 165, 510], [2, 375, 510], [8, 270, 185]],
+                blocks: [{ x: 170, y: 335, w: 200, h: 26 }]
+            }
+        ];
+
+        /* =====================================================================
+           4. ГЕОМЕТРИЯ СТОЛА, ГУБКИ ЛУЗ И OFFSCREEN-КЭШИРОВАНИЕ
+        ===================================================================== */
+        const WORLD_W = 540;
+        const WORLD_H = 920;
+        const RAIL = 44;
+        const LX = RAIL;
+        const RX = WORLD_W - RAIL;
+        const TY = RAIL;
+        const BY = WORLD_H - RAIL;
+        const PLAY_W = RX - LX;
+        const PLAY_H = BY - TY;
+        const BALL_R = 17.5;
+        const FIXED_DT = 1 / 240;
+
+        const POCKETS = [
+            { x: LX + 2,  y: TY + 2,  r: 28 },
+            { x: RX - 2,  y: TY + 2,  r: 28 },
+            { x: LX - 5,  y: TY + PLAY_H / 2, r: 26 },
+            { x: RX + 5,  y: TY + PLAY_H / 2, r: 26 },
+            { x: LX + 2,  y: BY - 2,  r: 28 },
+            { x: RX - 2,  y: BY - 2,  r: 28 }
+        ];
+
+        const C_GAP = 37;
+        const M_GAP = 33;
+        const MID_Y = TY + PLAY_H / 2;
+
+        // Сегменты бортов с реальными вырезами под лузы
+        const STATIC_SEGMENTS = [
+            { x1: LX + C_GAP, y1: TY, x2: RX - C_GAP, y2: TY },
+            { x1: LX + C_GAP, y1: BY, x2: RX - C_GAP, y2: BY },
+            { x1: LX, y1: TY + C_GAP, x2: LX, y2: MID_Y - M_GAP },
+            { x1: LX, y1: MID_Y + M_GAP, x2: LX, y2: BY - C_GAP },
+            { x1: RX, y1: TY + C_GAP, x2: RX, y2: MID_Y - M_GAP },
+            { x1: RX, y1: MID_Y + M_GAP, x2: RX, y2: BY - C_GAP }
+        ];
+
+        // Скруглённые физические губки луз (Pocket Jaws)
+        const POCKET_JAWS = [];
+        STATIC_SEGMENTS.forEach(s => {
+            POCKET_JAWS.push({ x: s.x1, y: s.y1, r: 6.5 });
+            POCKET_JAWS.push({ x: s.x2, y: s.y2, r: 6.5 });
+        });
+
+        const canvas = document.getElementById('poolCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+        const canvasHost = document.getElementById('canvasHost');
+        const resultModal = document.getElementById('resultModal');
+
+        const tableCanvas = document.createElement('canvas');
+        tableCanvas.width = WORLD_W;
+        tableCanvas.height = WORLD_H;
+        const tableCtx = tableCanvas.getContext('2d', { alpha: false });
+
+        // Предзапечённый спрайт мягкой тени под шарами (отказ от shadowBlur в реальном времени)
+        const shadowCanvas = document.createElement('canvas');
+        const SHADOW_SIZE = Math.ceil(BALL_R * 3.1);
+        shadowCanvas.width = SHADOW_SIZE;
+        shadowCanvas.height = SHADOW_SIZE;
+        const shadowCtx = shadowCanvas.getContext('2d');
+        (function bakeShadowSprite() {
+            const c = SHADOW_SIZE / 2;
+            const g = shadowCtx.createRadialGradient(c, c, BALL_R * 0.35, c, c, BALL_R * 1.38);
+            g.addColorStop(0, 'rgba(0,0,0,0.48)');
+            g.addColorStop(0.65, 'rgba(0,0,0,0.22)');
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            shadowCtx.fillStyle = g;
+            shadowCtx.fillRect(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+        })();
+
+        function bakeTable() {
+            const cl = CLOTHS[store.data.cloth] || CLOTHS.classic;
+
+            // Внешняя деревянная рама
+            const railGrad = tableCtx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+            railGrad.addColorStop(0, cl.railHi);
+            railGrad.addColorStop(0.5, cl.rail);
+            railGrad.addColorStop(1, '#1b0d06');
+            tableCtx.fillStyle = railGrad;
+            tableCtx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+            // Тонкая окантовка бортов
+            tableCtx.strokeStyle = 'rgba(255,255,255,0.12)';
+            tableCtx.lineWidth = 2;
+            tableCtx.strokeRect(3, 3, WORLD_W - 6, WORLD_H - 6);
+
+            // Сукно
+            const clothGrad = tableCtx.createRadialGradient(
+                WORLD_W / 2, WORLD_H * 0.48, 30,
+                WORLD_W / 2, WORLD_H * 0.5, PLAY_H * 0.65
+            );
+            clothGrad.addColorStop(0, cl.c1);
             clothGrad.addColorStop(1, cl.c2);
             tableCtx.fillStyle = clothGrad;
             tableCtx.fillRect(LX - 18, TY - 18, PLAY_W + 36, PLAY_H + 36);
@@ -181,7 +1035,176 @@
             tableCtx.fillRect(LX, TY, PLAY_W, PLAY_H);
 
             // Разметка дома и точки пирамиды
-// ... existing code ...
+            tableCtx.strokeStyle = 'rgba(255,255,255,0.14)';
+            tableCtx.lineWidth = 1.6;
+            const headY = TY + PLAY_H * 0.76;
+            tableCtx.beginPath();
+            tableCtx.moveTo(LX, headY);
+            tableCtx.lineTo(RX, headY);
+            tableCtx.stroke();
+
+            tableCtx.fillStyle = 'rgba(255,255,255,0.22)';
+            tableCtx.beginPath();
+            tableCtx.arc(LX + PLAY_W / 2, TY + PLAY_H * 0.27, 4.5, 0, Math.PI * 2);
+            tableCtx.arc(LX + PLAY_W / 2, headY, 4, 0, Math.PI * 2);
+            tableCtx.fill();
+
+            // Внутренние борта (резиновые губы)
+            tableCtx.strokeStyle = 'rgba(0,0,0,0.45)';
+            tableCtx.lineWidth = 12;
+            tableCtx.lineCap = 'round';
+            STATIC_SEGMENTS.forEach(s => {
+                tableCtx.beginPath();
+                tableCtx.moveTo(s.x1, s.y1);
+                tableCtx.lineTo(s.x2, s.y2);
+                tableCtx.stroke();
+            });
+
+            tableCtx.strokeStyle = cl.c1;
+            tableCtx.lineWidth = 6;
+            STATIC_SEGMENTS.forEach(s => {
+                tableCtx.beginPath();
+                tableCtx.moveTo(s.x1, s.y1);
+                tableCtx.lineTo(s.x2, s.y2);
+                tableCtx.stroke();
+            });
+
+            // Прицельные бриллианты на раме
+            tableCtx.fillStyle = 'rgba(254, 243, 199, 0.55)';
+            const drawDiamond = (x, y) => {
+                tableCtx.beginPath();
+                tableCtx.moveTo(x, y - 4);
+                tableCtx.lineTo(x + 3.5, y);
+                tableCtx.lineTo(x, y + 4);
+                tableCtx.lineTo(x - 3.5, y);
+                tableCtx.closePath();
+                tableCtx.fill();
+            };
+            for (let i = 1; i <= 3; i++) {
+                const dx = LX + (PLAY_W * i) / 4;
+                drawDiamond(dx, TY / 2);
+                drawDiamond(dx, BY + (WORLD_H - BY) / 2);
+            }
+            for (let i = 1; i <= 7; i++) {
+                if (i === 4) continue;
+                const dy = TY + (PLAY_H * i) / 8;
+                drawDiamond(LX / 2, dy);
+                drawDiamond(RX + (WORLD_W - RX) / 2, dy);
+            }
+
+            // Лузы (внешний ободок + тёмная глубина)
+            POCKETS.forEach(pk => {
+                tableCtx.fillStyle = '#1e1b18';
+                tableCtx.beginPath();
+                tableCtx.arc(pk.x, pk.y, pk.r + 4, 0, Math.PI * 2);
+                tableCtx.fill();
+
+                const pg = tableCtx.createRadialGradient(pk.x, pk.y, 4, pk.x, pk.y, pk.r);
+                pg.addColorStop(0, '#020617');
+                pg.addColorStop(0.75, '#090d16');
+                pg.addColorStop(1, '#1e293b');
+                tableCtx.fillStyle = pg;
+                tableCtx.beginPath();
+                tableCtx.arc(pk.x, pk.y, pk.r, 0, Math.PI * 2);
+                tableCtx.fill();
+            });
+
+            // Препятствия для режима «Трюки»
+            if (game && game.blocks && game.blocks.length > 0) {
+                game.blocks.forEach(b => {
+                    tableCtx.fillStyle = 'rgba(0,0,0,0.35)';
+                    tableCtx.fillRect(b.x + 4, b.y + 5, b.w, b.h);
+
+                    const bg = tableCtx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+                    bg.addColorStop(0, '#475569');
+                    bg.addColorStop(1, '#1e293b');
+                    tableCtx.fillStyle = bg;
+                    tableCtx.fillRect(b.x, b.y, b.w, b.h);
+
+                    tableCtx.strokeStyle = '#38bdf8';
+                    tableCtx.lineWidth = 2.5;
+                    tableCtx.strokeRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+                });
+            }
+        }
+
+        /* =====================================================================
+           5. ZERO-GC ПУЛЫ ЧАСТИЦ И ЭФФЕКТОВ
+        ===================================================================== */
+        const MAX_PARTICLES = 64;
+        const particles = Array.from({ length: MAX_PARTICLES }, () => ({
+            active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, r: 2, color: '#fff'
+        }));
+        let pCursor = 0;
+
+        function emitParticles(x, y, color, count = 8, speedScale = 1) {
+            for (let i = 0; i < count; i++) {
+                const p = particles[pCursor];
+                pCursor = (pCursor + 1) % MAX_PARTICLES;
+                const ang = Math.random() * Math.PI * 2;
+                const spd = (40 + Math.random() * 140) * speedScale;
+                p.active = true;
+                p.x = x; p.y = y;
+                p.vx = Math.cos(ang) * spd;
+                p.vy = Math.sin(ang) * spd;
+                p.life = 0.25 + Math.random() * 0.35;
+                p.maxLife = p.life;
+                p.r = 2 + Math.random() * 3.2;
+                p.color = color;
+            }
+        }
+
+        const MAX_FLOATS = 8;
+        const floatTexts = Array.from({ length: MAX_FLOATS }, () => ({
+            active: false, text: '', x: 0, y: 0, life: 0, maxLife: 1, color: '#fff'
+        }));
+        let fCursor = 0;
+
+        function emitFloatingText(text, x, y, color = '#34d399') {
+            const f = floatTexts[fCursor];
+            fCursor = (fCursor + 1) % MAX_FLOATS;
+            f.active = true;
+            f.text = text;
+            f.x = x; f.y = y;
+            f.life = 1.05;
+            f.maxLife = 1.05;
+            f.color = color;
+        }
+
+        const MAX_PK_ANIMS = 8;
+        const pocketAnims = Array.from({ length: MAX_PK_ANIMS }, () => ({
+            active: false, num: 1, x: 0, y: 0, tx: 0, ty: 0, t: 0
+        }));
+        let pkCursor = 0;
+
+        function emitPocketAnim(num, x, y, tx, ty) {
+            const a = pocketAnims[pkCursor];
+            pkCursor = (pkCursor + 1) % MAX_PK_ANIMS;
+            a.active = true;
+            a.num = num;
+            a.x = x; a.y = y;
+            a.tx = tx; a.ty = ty;
+            a.t = 0;
+        }
+
+        function hasActiveEffects() {
+            for (let i = 0; i < MAX_PARTICLES; i++) if (particles[i].active) return true;
+            for (let i = 0; i < MAX_FLOATS; i++) if (floatTexts[i].active) return true;
+            for (let i = 0; i < MAX_PK_ANIMS; i++) if (pocketAnims[i].active) return true;
+            return false;
+        }
+
+        /* =====================================================================
+           6. СОСТОЯНИЕ ИГРЫ И ОНЛАЙН-СЕТИ
+        ===================================================================== */
+        function createSeededRNG(seed) {
+            let s = (seed >>> 0) || 1234567;
+            return () => {
+                s = (s * 1664525 + 1013904223) >>> 0;
+                return s / 4294967296;
+            };
+        }
+
         const game = {
             mode: 'ai',          // 'ai' | '2p' | 'p2p' | '9ball' | 'daily' | 'blitz' | 'trick' | 'solo'
             aiLevel: 'amateur',  // 'rookie' | 'amateur' | 'pro'
@@ -213,14 +1236,34 @@
             calledPocket: null,
             eightPocketIdx: -1,
             physAcc: 0,
-// ... existing code ...
+
+            player: 1,
+            groups: { 1: null, 2: null },
+            firstHit: null,
+            turnPotted: [],
+            shots: 0,
+            soloScore: 0,
+            combo: 0,
+
+            aiState: 'idle', // 'idle' | 'aiming' | 'pulling'
+            aiTimer: 0,
+            aiPlan: null,
+            turnTimeLeft: 35,
+            pointerActive: false,
+
+            // Повтор последнего удара 0.5x
+            lastShotRecord: null,
+            replaying: false,
+            postReplaySnap: null
+        };
+
         const net = {
             client: null,
             myId: 'u_' + Math.random().toString(36).slice(2, 10),
             peerId: null,
             topic: '',
             joinTimer: null,
-            role: null,
+            role: null, // 'host' | 'guest'
             roomCode: '',
             connected: false,
             friendName: 'Друг',
@@ -228,6 +1271,8 @@
             lastAimSent: 0,
             pendingVerifySnap: null
         };
+
+        function cueBall() { return game.balls[0]; }
 
         function ballGroup(num) {
             if (num === 0) return 'cue';
@@ -252,14 +1297,79 @@
             const left = game.balls.filter(b => !b.pocketed && ballGroup(b.num) === grp).length;
             return left === 0;
         }
-// ... existing code ...
+
+        function localPlayerNum() {
+            if (game.mode === 'p2p') return net.role === 'host' ? 1 : 2;
+            return 1;
+        }
+
         function isLocalHumanTurn() {
             if (game.replaying) return false;
             if (game.mode === 'p2p') return net.connected && game.player === localPlayerNum();
             if (game.mode === 'ai' || game.mode === '9ball') return game.player === 1;
             return true;
         }
-// ... existing code ...
+
+        function inputLocked() {
+            return game.isMoving || game.strikeAnim > 0 || game.gameOver || !isLocalHumanTurn();
+        }
+
+        function makeBall(num, x, y, rng) {
+            const r = rng || Math.random;
+            return {
+                num, x, y,
+                vx: 0, vy: 0,
+                wx: 0, wy: 0, wz: 0,
+                rollX: (r() - 0.5) * 0.4,
+                rollY: (r() - 0.5) * 0.4,
+                rollDist: 0,
+                moveAng: 0,
+                pocketed: false
+            };
+        }
+
+        function buildActiveSegments() {
+            const segs = [...STATIC_SEGMENTS];
+            game.blocks.forEach(b => {
+                segs.push({ x1: b.x, y1: b.y, x2: b.x + b.w, y2: b.y });
+                segs.push({ x1: b.x + b.w, y1: b.y, x2: b.x + b.w, y2: b.y + b.h });
+                segs.push({ x1: b.x + b.w, y1: b.y + b.h, x2: b.x, y2: b.y + b.h });
+                segs.push({ x1: b.x, y1: b.y + b.h, x2: b.x, y2: b.y });
+            });
+            game.activeSegments = segs;
+        }
+
+        function captureBallsSnapshot() {
+            return game.balls.map(b => ({
+                num: b.num, x: +b.x.toFixed(3), y: +b.y.toFixed(3),
+                pocketed: !!b.pocketed, rollX: +b.rollX.toFixed(3), rollY: +b.rollY.toFixed(3)
+            }));
+        }
+
+        function restoreBallsSnapshot(snap) {
+            if (!Array.isArray(snap)) return;
+            snap.forEach(sb => {
+                const b = game.balls.find(x => x.num === sb.num);
+                if (!b) return;
+                b.x = sb.x; b.y = sb.y;
+                b.vx = 0; b.vy = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+                b.pocketed = !!sb.pocketed;
+                if (typeof sb.rollX === 'number') b.rollX = sb.rollX;
+                if (typeof sb.rollY === 'number') b.rollY = sb.rollY;
+            });
+        }
+
+        /* =====================================================================
+           7. ИНИЦИАЛИЗАЦИЯ ПАРТИИ ДЛЯ ВСЕХ РЕЖИМОВ
+        ===================================================================== */
+        function startMatch(customSeed = null) {
+            game.balls = [];
+            game.blocks = [];
+            game.pottedCount = 0;
+            game.pullPower = 0;
+            game.strikeAnim = 0;
+            game.pendingPower = 0;
+            game.isMoving = false;
             game.ballInHand = false;
             game.gameOver = false;
             game.shakeTime = 0;
@@ -269,12 +1379,49 @@
             game.physAcc = 0;
             game.aiState = 'idle';
             game.turnTimeLeft = 35;
-// ... existing code ...
+            game.player = 1;
+            game.groups = { 1: null, 2: null };
+            game.firstHit = null;
+            game.turnPotted = [];
+            game.shots = 0;
+            game.soloScore = 0;
+            game.combo = 0;
+            game.lastShotRecord = null;
+            game.replaying = false;
+            game.postReplaySnap = null;
+            setSliderUI(0);
+            resetSpinUI();
+            document.getElementById('replayBtn').classList.add('hidden');
+            document.getElementById('onlineReactBar').classList.toggle('hidden', !(game.mode === 'p2p' && net.connected));
+            document.getElementById('turnTimerBadge').classList.toggle('hidden', !(game.mode === 'p2p' && net.connected));
+
             const seed = customSeed !== null ? customSeed : ((Date.now() & 0x7fffff) || 48271);
             game.rackSeed = seed;
             const rng = createSeededRNG(seed);
 
-            // Режим «Стол дня» (единая расстановка для всех по дате YYYYMMDD)
+            // Режим Трюков
+            if (game.mode === 'trick') {
+                const lvl = TRICKS[game.trickIdx] || TRICKS[0];
+                game.trickShotsLeft = lvl.shots;
+                game.isBreak = false;
+                game.blocks = lvl.blocks.map(b => ({ ...b }));
+                buildActiveSegments();
+                bakeTable();
+
+                game.balls.push(makeBall(0, lvl.cue[0], lvl.cue[1], rng));
+                lvl.targets.forEach(([n, x, y]) => game.balls.push(makeBall(n, x, y, rng)));
+                const firstT = game.balls[1];
+                game.aimAngle = firstT ? Math.atan2(firstT.y - lvl.cue[1], firstT.x - lvl.cue[0]) : -Math.PI / 2;
+                refreshHUD();
+                showBanner(`🎯 ${lvl.title}: забей все шары за ${lvl.shots} уд.`);
+                wakeLoop();
+                return;
+            }
+
+            buildActiveSegments();
+            bakeTable();
+
+            // Режим «Стол дня»
             if (game.mode === 'daily') {
                 const dateKey = getTodayDateKey();
                 game.dailyDateKey = dateKey;
@@ -299,14 +1446,13 @@
                     placed.push({ x: bx, y: by });
                     game.balls.push(makeBall(dailyNums[k], bx, by, drng));
                 }
-
                 refreshHUD();
                 showBanner(`📅 Стол дня (${dateKey.slice(6)}.${dateKey.slice(4, 6)}): зачистите 7 шаров!`);
                 wakeLoop();
                 return;
             }
 
-            // Режим «Пул-9» (ромб из 9 шаров, 1 впереди, 9 в центре)
+            // Режим «Пул-9» (ромб 1-9)
             if (game.mode === '9ball') {
                 game.isBreak = true;
                 game.aimAngle = -Math.PI / 2;
@@ -316,13 +1462,7 @@
                 const apexY = TY + PLAY_H * 0.33;
                 const gap = BALL_R * 2 + 0.08;
                 const dy = gap * Math.sin(Math.PI / 3);
-                const diamond = [
-                    [1],
-                    [2, 3],
-                    [4, 9, 5],
-                    [6, 7],
-                    [8]
-                ];
+                const diamond = [[1], [2, 3], [4, 9, 5], [6, 7], [8]];
                 for (let r = 0; r < diamond.length; r++) {
                     const arr = diamond[r];
                     const y = apexY - r * dy;
@@ -337,19 +1477,73 @@
                 return;
             }
 
+            // Режим «Блиц-вызов» (6 шаров по зерну)
             if (game.mode === 'blitz') {
-// ... existing code ...
-            if (game.shakeTime > 0) game.shakeTime = Math.max(0, game.shakeTime - realDt);
-            if (game.highlightTimer > 0 && !game.isMoving) game.highlightTimer = Math.max(0, game.highlightTimer - realDt);
+                game.isBreak = false;
+                game.aimAngle = -Math.PI / 2;
+                game.balls.push(makeBall(0, LX + PLAY_W / 2, TY + PLAY_H * 0.78, rng));
+                const nums = [1, 2, 3, 9, 10, 8];
+                const placed = [];
+                for (let k = 0; k < nums.length; k++) {
+                    let bx = LX + PLAY_W / 2, by = TY + PLAY_H * 0.3;
+                    for (let tries = 0; tries < 90; tries++) {
+                        const tx = LX + 60 + rng() * (PLAY_W - 120);
+                        const ty = TY + 75 + rng() * (PLAY_H * 0.54);
+                        if (placed.every(p => Math.hypot(p.x - tx, p.y - ty) > BALL_R * 3.1)) {
+                            bx = tx; by = ty; break;
+                        }
+                    }
+                    placed.push({ x: bx, y: by });
+                    game.balls.push(makeBall(nums[k], bx, by, rng));
+                }
+                refreshHUD();
+                showBanner('⚡ Блиц-вызов: зачистите 6 шаров за минимум ударов!');
+                wakeLoop();
+                return;
+            }
 
-            // Таймер хода в Онлайн-дуэли P2P
-// ... existing code ...
+            // Классическая пирамида Пул-8 (15 шаров)
+            game.isBreak = true;
+            game.aimAngle = -Math.PI / 2;
+            game.balls.push(makeBall(0, LX + PLAY_W / 2, TY + PLAY_H * 0.76, rng));
+
+            const apexX = LX + PLAY_W / 2;
+            const apexY = TY + PLAY_H * 0.27;
+            const gap = BALL_R * 2 + 0.08;
+            const dy = gap * Math.sin(Math.PI / 3);
+            const rackOrder = [1, 9, 2, 3, 8, 10, 11, 4, 12, 5, 6, 13, 7, 14, 15];
+            let idx = 0;
+            for (let row = 0; row < 5; row++) {
+                const y = apexY - row * dy;
+                const sx = apexX - (row * gap) / 2;
+                for (let col = 0; col <= row; col++) {
+                    const jitterX = (rng() - 0.5) * 0.08;
+                    const jitterY = (rng() - 0.5) * 0.08;
+                    game.balls.push(makeBall(rackOrder[idx++], sx + col * gap + jitterX, y + jitterY, rng));
+                }
+            }
+
+            refreshHUD();
+            showBanner(game.mode === 'p2p' ? (isLocalHumanTurn() ? '🎱 Ваш разбой!' : `Ждём разбой: ${net.friendName}`) : '🎱 Разбейте пирамиду!');
+            wakeLoop();
+        }
+
+        /* =====================================================================
+           8. ЭТАЛОННОЕ ФИЗИЧЕСКОЕ ЯДРО 240 ГЦ (3D SPIN, JAWS, MULTI-PASS SOLVER)
+        ===================================================================== */
+        const MAX_SHOT_SPEED = 1480;
+        const GRAV_MU_SLIDE = 215;
+        const GRAV_MU_ROLL  = 28;
+        const SPIN_Z_DECAY  = 1.65;
+        const RESTITUTION_BALL = 0.965;
+        const RESTITUTION_WALL = 0.80;
+        const THROW_COEFF = 0.045;
+
         function fireCueShot(powerRatio, spinX = null, spinY = null, fromNetwork = false) {
             if (game.isMoving || game.gameOver || game.strikeAnim > 0 || game.replaying) return;
             const cue = cueBall();
             if (!cue || cue.pocketed) return;
 
-            // В турнирном Пул-8 перед ударом по 8-ке нужно выбрать лузу
             if (!fromNetwork && isLocalHumanTurn() && needsCallPocket() && game.calledPocket === null) {
                 showToast('🎯 Сначала коснитесь лузы для 8-ки!');
                 showBanner('Коснитесь нужной лузы на столе для 8-ки!', true);
@@ -361,16 +1555,405 @@
             }
 
             if (spinX !== null) game.uiSpinX = spinX;
-// ... existing code ...
+            if (spinY !== null) game.uiSpinY = spinY;
+
+            const pwr = Math.max(0.06, Math.min(1, powerRatio));
+            game.pendingPower = pwr;
+            game.strikeAnim = 1.0;
+
+            if (!fromNetwork) {
+                game.lastShotRecord = {
+                    balls: captureBallsSnapshot(),
+                    angle: game.aimAngle,
+                    power: pwr,
+                    spinX: game.uiSpinX,
+                    spinY: game.uiSpinY
+                };
+                if (game.mode === 'p2p' && net.connected && isLocalHumanTurn()) {
+                    sendP2P({
+                        type: 'shot',
+                        angle: +game.aimAngle.toFixed(5),
+                        power: +pwr.toFixed(4),
+                        spinX: +game.uiSpinX.toFixed(3),
+                        spinY: +game.uiSpinY.toFixed(3),
+                        cueX: +cue.x.toFixed(2),
+                        cueY: +cue.y.toFixed(2)
+                    });
+                }
+            }
+            wakeLoop();
+        }
+
+        function executeStrikeImpulse(isReplay = false) {
+            const cue = cueBall();
+            if (!cue || cue.pocketed) return;
+            const pwr = game.pendingPower;
+            const speed = (0.14 + Math.pow(pwr, 1.18) * 0.86) * MAX_SHOT_SPEED;
+            const dx = Math.cos(game.aimAngle);
+            const dy = Math.sin(game.aimAngle);
+
+            cue.vx = dx * speed;
+            cue.vy = dy * speed;
+
+            const followFactor = -game.uiSpinY * 2.15;
+            cue.wx = (-dy * speed / BALL_R) * followFactor;
+            cue.wy = ( dx * speed / BALL_R) * followFactor;
+            cue.wz = game.uiSpinX * (speed / BALL_R) * 1.15;
+
+            game.isMoving = true;
+            game.ballInHand = false;
+            game.pullPower = 0;
+            setSliderUI(0);
+
+            if (!isReplay) {
+                game.firstHit = null;
+                game.turnPotted = [];
+                game.eightPocketIdx = -1;
+                game.shots++;
+                if (game.mode === 'trick') game.trickShotsLeft = Math.max(0, game.trickShotsLeft - 1);
+                document.getElementById('replayBtn').classList.add('hidden');
+                refreshHUD();
+            }
+
+            sfx.cueStrike(pwr);
+            emitParticles(cue.x - dx * BALL_R, cue.y - dy * BALL_R, '#7dd3fc', 6, 0.7);
+            if (pwr > 0.72) {
+                game.shakeTime = 0.14;
+                haptic('impact', 'heavy');
+            } else {
+                haptic('impact', pwr > 0.35 ? 'medium' : 'light');
+            }
+        }
+
+        function stepPhysicsFixed(dt) {
+            const balls = game.balls;
+            const n = balls.length;
+
+            // 1. Интеграция позиций, 3D-вращения и перехода скольжения в качение
+            for (let i = 0; i < n; i++) {
+                const b = balls[i];
+                if (b.pocketed) continue;
+
+                b.x += b.vx * dt;
+                b.y += b.vy * dt;
+
+                const slipX = b.vx - b.wy * BALL_R;
+                const slipY = b.vy + b.wx * BALL_R;
+                const slipMag = Math.hypot(slipX, slipY);
+
+                if (slipMag > 3.5) {
+                    const dv = GRAV_MU_SLIDE * dt;
+                    const factor = Math.min(1, dv / slipMag);
+                    const fx = (slipX / slipMag) * dv;
+                    const fy = (slipY / slipMag) * dv;
+
+                    b.vx -= fx;
+                    b.vy -= fy;
+                    b.wx -= (2.5 * fy) / BALL_R;
+                    b.wy += (2.5 * fx) / BALL_R;
+
+                    if (Math.abs(b.wz) > 0.1 && Math.hypot(b.vx, b.vy) > 15) {
+                        const spd = Math.hypot(b.vx, b.vy);
+                        const curve = b.wz * 0.22 * dt;
+                        const nx = -b.vy / spd;
+                        const ny = b.vx / spd;
+                        b.vx += nx * curve;
+                        b.vy += ny * curve;
+                    }
+                    if (factor >= 0.99) {
+                        b.wx = -b.vy / BALL_R;
+                        b.wy =  b.vx / BALL_R;
+                    }
+                } else {
+                    const spd = Math.hypot(b.vx, b.vy);
+                    if (spd > 0.01) {
+                        const drop = GRAV_MU_ROLL * dt;
+                        const newSpd = Math.max(0, spd - drop);
+                        const scale = newSpd / spd;
+                        b.vx *= scale;
+                        b.vy *= scale;
+                        b.wx = -b.vy / BALL_R;
+                        b.wy =  b.vx / BALL_R;
+                    } else {
+                        b.vx = 0; b.vy = 0; b.wx = 0; b.wy = 0;
+                    }
+                }
+
+                if (Math.abs(b.wz) > 0.02) {
+                    b.wz *= Math.max(0, 1 - SPIN_Z_DECAY * dt);
+                } else {
+                    b.wz = 0;
+                }
+
+                const spd = Math.hypot(b.vx, b.vy);
+                if (spd > 1) {
+                    b.moveAng = Math.atan2(b.vy, b.vx);
+                    b.rollDist += spd * dt;
+                    b.rollX = (b.rollX + (b.vx * dt) / (BALL_R * 2.2)) % 2;
+                    b.rollY = (b.rollY + (b.vy * dt) / (BALL_R * 2.2)) % 2;
+                }
+            }
+
+            // 2. Проверка падения в лузы
+            for (let i = 0; i < n; i++) {
+                const b = balls[i];
+                if (b.pocketed) continue;
+                for (let k = 0; k < POCKETS.length; k++) {
+                    const pk = POCKETS[k];
+                    const d = Math.hypot(b.x - pk.x, b.y - pk.y);
+                    if (d < pk.r - 1.5) {
+                        handleBallPocketed(b, pk);
+                        break;
+                    } else if (d < pk.r + 7 && d > 0.0001) {
+                        const pull = 180 * dt;
+                        b.vx += ((pk.x - b.x) / d) * pull;
+                        b.vy += ((pk.y - b.y) / d) * pull;
+                    }
+                }
+            }
+
+            // 3. Столкновения с бортами и блоками-препятствиями
+            const segs = game.activeSegments;
+            for (let i = 0; i < n; i++) {
+                const b = balls[i];
+                if (b.pocketed) continue;
+
+                for (let s = 0; s < segs.length; s++) {
+                    const seg = segs[s];
+                    const abx = seg.x2 - seg.x1;
+                    const aby = seg.y2 - seg.y1;
+                    const abLenSq = abx * abx + aby * aby;
+                    if (abLenSq < 0.0001) continue;
+                    let t = ((b.x - seg.x1) * abx + (b.y - seg.y1) * aby) / abLenSq;
+                    t = Math.max(0, Math.min(1, t));
+                    const cx = seg.x1 + abx * t;
+                    const cy = seg.y1 + aby * t;
+                    const dx = b.x - cx;
+                    const dy = b.y - cy;
+                    const dist = Math.hypot(dx, dy);
+
+                    if (dist < BALL_R && dist > 0.0001) {
+                        const nx = dx / dist;
+                        const ny = dy / dist;
+                        b.x += nx * (BALL_R - dist);
+                        b.y += ny * (BALL_R - dist);
+
+                        const vn = b.vx * nx + b.vy * ny;
+                        if (vn < 0) {
+                            const tx = -ny;
+                            const ty = nx;
+                            const spinKick = b.wz * BALL_R * 0.24;
+                            b.vx -= (1 + RESTITUTION_WALL) * vn * nx - tx * spinKick;
+                            b.vy -= (1 + RESTITUTION_WALL) * vn * ny - ty * spinKick;
+                            b.wz *= 0.65;
+
+                            if (Math.abs(vn) > 35) sfx.cushion(Math.abs(vn) / 900);
+                        }
+                    }
+                }
+
+                // Столкновения со скруглёнными губками луз (Pocket Jaws)
+                for (let j = 0; j < POCKET_JAWS.length; j++) {
+                    const jaw = POCKET_JAWS[j];
+                    const dx = b.x - jaw.x;
+                    const dy = b.y - jaw.y;
+                    const minD = BALL_R + jaw.r;
+                    const distSq = dx * dx + dy * dy;
+                    if (distSq < minD * minD && distSq > 0.0001) {
+                        const dist = Math.sqrt(distSq);
+                        const nx = dx / dist;
+                        const ny = dy / dist;
+                        b.x += nx * (minD - dist);
+                        b.y += ny * (minD - dist);
+                        const vn = b.vx * nx + b.vy * ny;
+                        if (vn < 0) {
+                            b.vx -= (1 + 0.72) * vn * nx;
+                            b.vy -= (1 + 0.72) * vn * ny;
+                            if (Math.abs(vn) > 45) sfx.cushion(Math.abs(vn) / 950);
+                        }
+                    }
+                }
+            }
+
+            // 4. Многопроходный импульсный солвер шаров (5 итераций)
+            const minBallDist = BALL_R * 2;
+            const minBallDistSq = minBallDist * minBallDist;
+            for (let iter = 0; iter < 5; iter++) {
+                let anyCollision = false;
+                for (let i = 0; i < n; i++) {
+                    const a = balls[i];
+                    if (a.pocketed) continue;
+                    for (let j = i + 1; j < n; j++) {
+                        const b = balls[j];
+                        if (b.pocketed) continue;
+                        const dx = b.x - a.x;
+                        const dy = b.y - a.y;
+                        const distSq = dx * dx + dy * dy;
+                        if (distSq < minBallDistSq && distSq > 0.00001) {
+                            anyCollision = true;
+                            const dist = Math.sqrt(distSq);
+                            const nx = dx / dist;
+                            const ny = dy / dist;
+                            const overlap = (minBallDist - dist) * 0.505;
+                            a.x -= nx * overlap;
+                            a.y -= ny * overlap;
+                            b.x += nx * overlap;
+                            b.y += ny * overlap;
+
+                            const rvx = b.vx - a.vx;
+                            const rvy = b.vy - a.vy;
+                            const velAlongNormal = rvx * nx + rvy * ny;
+
+                            if (velAlongNormal < 0) {
+                                if (!game.replaying && game.firstHit === null && (a.num === 0 || b.num === 0)) {
+                                    game.firstHit = a.num === 0 ? b.num : a.num;
+                                }
+
+                                const jImp = -(1 + RESTITUTION_BALL) * velAlongNormal * 0.5;
+                                a.vx -= jImp * nx;
+                                a.vy -= jImp * ny;
+                                b.vx += jImp * nx;
+                                b.vy += jImp * ny;
+
+                                const tx = -ny;
+                                const ty = nx;
+                                const vt = rvx * tx + rvy * ty;
+                                const throwImp = Math.max(-Math.abs(jImp) * THROW_COEFF, Math.min(Math.abs(jImp) * THROW_COEFF, -vt * 0.04));
+                                a.vx -= throwImp * tx;
+                                a.vy -= throwImp * ty;
+                                b.vx += throwImp * tx;
+                                b.vy += throwImp * ty;
+
+                                if (iter === 0 && Math.abs(velAlongNormal) > 25) {
+                                    const mag = Math.min(1, Math.abs(velAlongNormal) / 950);
+                                    sfx.hit(mag);
+                                    if (mag > 0.45) {
+                                        emitParticles((a.x + b.x) / 2, (a.y + b.y) / 2, '#f8fafc', 4, mag);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!anyCollision) break;
+            }
+        }
+
+        function handleBallPocketed(b, pk) {
+            b.pocketed = true;
+            b.vx = 0; b.vy = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+            emitPocketAnim(b.num, b.x, b.y, pk.x, pk.y);
+            emitParticles(pk.x, pk.y, BALL_PALETTE[b.num] || '#fff', 12, 1.1);
+            sfx.pocket(b.num === 0);
+
+            if (game.replaying) return;
+
             game.turnPotted.push(b.num);
             if (b.num === 8) game.eightPocketIdx = POCKETS.indexOf(pk);
-            emitPocketAnim(b.num, b.x, b.y, pk.x, pk.y);
-// ... existing code ...
+
+            if (b.num === 0) {
+                haptic('notify', 'error');
+                emitFloatingText('ФОЛ!', pk.x, pk.y, '#fb7185');
+            } else {
+                haptic('notify', 'success');
+                game.pottedCount++;
                 const scoredByMe = (game.mode === 'p2p')
                     ? (game.player === localPlayerNum())
                     : !((game.mode === 'ai' || game.mode === '9ball') && game.player === 2);
-// ... existing code ...
-            // 0. Режим «Стол дня» (Daily Challenge)
+                if (scoredByMe) {
+                    store.data.ballsPotted = (store.data.ballsPotted || 0) + 1;
+                }
+                emitFloatingText(`#${b.num}`, pk.x, pk.y, '#34d399');
+            }
+        }
+
+        function allBallsStopped() {
+            for (let i = 0; i < game.balls.length; i++) {
+                const b = game.balls[i];
+                if (b.pocketed) continue;
+                if (Math.hypot(b.vx, b.vy) > 4.2 || Math.abs(b.wz) > 1.2) return false;
+            }
+            for (let i = 0; i < game.balls.length; i++) {
+                const b = game.balls[i];
+                b.vx = 0; b.vy = 0; b.wx = 0; b.wy = 0; b.wz = 0;
+            }
+            return true;
+        }
+
+        /* =====================================================================
+           9. ПРАВИЛА ИГРЫ И ОЦЕНКА ХОДА
+        ===================================================================== */
+        function respawnCueBall() {
+            const cue = cueBall();
+            if (!cue) return;
+            cue.pocketed = false;
+            cue.vx = 0; cue.vy = 0; cue.wx = 0; cue.wy = 0; cue.wz = 0;
+            const cx = LX + PLAY_W / 2;
+            const baseY = TY + PLAY_H * 0.76;
+            for (let step = 0; step < 14; step++) {
+                const ty = baseY - step * (BALL_R * 2.1);
+                if (game.balls.every(o => o === cue || o.pocketed || Math.hypot(o.x - cx, o.y - ty) > BALL_R * 2.15)) {
+                    cue.x = cx; cue.y = ty; return;
+                }
+            }
+            cue.x = cx; cue.y = baseY;
+        }
+
+        function spotBallSafely(ball) {
+            ball.pocketed = false;
+            ball.vx = 0; ball.vy = 0; ball.wx = 0; ball.wy = 0; ball.wz = 0;
+            const cx = LX + PLAY_W / 2;
+            const baseY = TY + PLAY_H * 0.27;
+            for (let step = 0; step < 12; step++) {
+                const ty = baseY + step * (BALL_R * 2.15);
+                if (game.balls.every(o => o === ball || o.pocketed || Math.hypot(o.x - cx, o.y - ty) > BALL_R * 2.08)) {
+                    ball.x = cx; ball.y = ty; return;
+                }
+            }
+            ball.x = cx; ball.y = baseY;
+        }
+
+        function playerTitle(p) {
+            const myRank = getPlayerRank(store.data.wins || 0).icon;
+            if (game.mode === 'p2p') {
+                const me = localPlayerNum();
+                return p === me ? `${myRank} ${userProfile.name}` : `${net.friendRankIcon || '🥉'} ${net.friendName || 'Друг'}`;
+            }
+            if (p === 1) return `${myRank} ${userProfile.name}`;
+            if (game.mode === 'ai' || game.mode === '9ball') {
+                return game.aiLevel === 'rookie' ? '🤖 Новичок' : (game.aiLevel === 'amateur' ? '🤖 Любитель' : '🤖 Профи');
+            }
+            return 'Игрок 2';
+        }
+
+        function aiRewardAmount() {
+            if (game.mode === 'p2p') return 250;
+            if (game.mode !== 'ai' && game.mode !== '9ball') return 100;
+            return game.aiLevel === 'rookie' ? 100 : (game.aiLevel === 'amateur' ? 200 : 350);
+        }
+
+        function onTurnFinished() {
+            if (game.replaying) {
+                game.replaying = false;
+                if (game.postReplaySnap) {
+                    restoreBallsSnapshot(game.postReplaySnap);
+                    game.postReplaySnap = null;
+                }
+                showToast('Повтор завершён');
+                wakeLoop();
+                return;
+            }
+
+            const scratched = game.turnPotted.includes(0);
+            const eightIn = game.turnPotted.includes(8);
+            const pottedObjs = game.turnPotted.filter(n => n !== 0);
+
+            if (scratched) respawnCueBall();
+            if (pottedObjs.length > 0 && game.lastShotRecord) {
+                document.getElementById('replayBtn').classList.remove('hidden');
+            }
+
+            // 1. Режим «Стол дня»
             if (game.mode === 'daily') {
                 if (scratched) {
                     game.ballInHand = true;
@@ -405,7 +1988,7 @@
                 return;
             }
 
-            // 0.5. Режим «Пул-9» (9-Ball против ИИ)
+            // 2. Режим «Пул-9»
             if (game.mode === '9ball') {
                 evaluatePool9(scratched, pottedObjs);
                 game.isBreak = false;
@@ -418,14 +2001,106 @@
                 return;
             }
 
-            // 0. Режим Блиц-вызова другу (6 шаров на рекорд ударов)
-// ... existing code ...
-            // 3. Пул-8 (Онлайн P2P, Против ИИ или 2 Игрока)
+            // 3. Режим «Блиц-вызов»
+            if (game.mode === 'blitz') {
+                if (scratched) {
+                    game.ballInHand = true;
+                    showBanner('Фол! Перетащите биток', true);
+                }
+                const left = game.balls.filter(b => b.num !== 0 && !b.pocketed).length;
+                if (left === 0) {
+                    store.data.matches++;
+                    store.data.wins++;
+                    let title = `Блиц пройден за ${game.shots} уд.!`;
+                    let desc = 'Отправьте вызов другу — у него откроется точно такой же стол!';
+                    let rew = 120;
+                    if (game.blitzChallenger && game.blitzChallenger.seed === game.rackSeed) {
+                        if (game.shots < game.blitzChallenger.shots) {
+                            title = `Вы побили рекорд ${game.blitzChallenger.name}!`;
+                            desc = `Ваш результат: ${game.shots} уд. против ${game.blitzChallenger.shots} уд.`;
+                            rew = 220;
+                        } else if (game.shots === game.blitzChallenger.shots) {
+                            title = `Ничья с ${game.blitzChallenger.name}!`;
+                            desc = `Оба зачистили стол за ${game.shots} уд.`;
+                            rew = 140;
+                        } else {
+                            title = `Рекорд ${game.blitzChallenger.name} устоял`;
+                            desc = `У вас ${game.shots} уд., цель была ${game.blitzChallenger.shots} уд.`;
+                            rew = 60;
+                        }
+                    }
+                    store.addCoins(rew);
+                    refreshHUD();
+                    openResultModal(true, title, desc, rew, '⚡');
+                    return;
+                }
+                game.highlightTimer = 1.0;
+                refreshHUD();
+                return;
+            }
+
+            // 4. Режим «Трюки»
+            if (game.mode === 'trick') {
+                const lvl = TRICKS[game.trickIdx] || TRICKS[0];
+                const left = game.balls.filter(b => b.num !== 0 && !b.pocketed).length;
+                if (scratched) {
+                    openResultModal(false, 'Биток упал в лузу!', 'Попробуйте другой угол или винт.', 0, '💥');
+                    return;
+                }
+                if (left === 0) {
+                    const firstTime = !store.data.tricksDone.includes(lvl.id);
+                    if (firstTime) store.data.tricksDone.push(lvl.id);
+                    const rew = firstTime ? lvl.reward : 35;
+                    store.addCoins(rew);
+                    refreshHUD();
+                    openResultModal(true, `Трюк «${lvl.title}» выполнен!`, firstTime ? 'Блестящее исполнение! Награда получена.' : 'Повторное прохождение засчитано.', rew, '🎯');
+                    return;
+                }
+                if (game.trickShotsLeft <= 0) {
+                    openResultModal(false, 'Удары закончились', `Осталось шаров: ${left}. Попробуйте ещё раз!`, 0, '⏳');
+                    return;
+                }
+                refreshHUD();
+                return;
+            }
+
+            // 5. Режим «Соло Аркада»
+            if (game.mode === 'solo') {
+                if (scratched) {
+                    game.combo = 0;
+                    game.soloScore = Math.max(0, game.soloScore - 50);
+                    game.ballInHand = true;
+                    showBanner('Фол (-50 очков)! Перетащите биток', true);
+                } else if (pottedObjs.length > 0) {
+                    game.combo++;
+                    const pts = pottedObjs.length * 100 * game.combo;
+                    game.soloScore += pts;
+                    if (game.soloScore > (store.data.bestSolo || 0)) {
+                        store.data.bestSolo = game.soloScore;
+                        store.save();
+                    }
+                    emitFloatingText(`+${pts}`, WORLD_W / 2, WORLD_H * 0.48, '#fbbf24');
+                    showBanner(`Серия x${game.combo}! +${pts} очков`);
+                } else {
+                    game.combo = 0;
+                }
+                const left = game.balls.filter(b => b.num !== 0 && !b.pocketed).length;
+                if (left === 0) {
+                    store.addCoins(180);
+                    openResultModal(true, `Стол зачищен! Счёт: ${game.soloScore}`, 'Отличная серия ударов в Соло-режиме!', 180, '⚡');
+                    return;
+                }
+                refreshHUD();
+                return;
+            }
+
+            // 6. Пул-8 (Онлайн P2P, Против ИИ или 2 Игрока)
             evaluatePool8(scratched, eightIn, pottedObjs);
             game.isBreak = false;
             game.calledPocket = null;
             game.eightPocketIdx = -1;
             game.turnTimeLeft = 35;
+
             if (!game.gameOver && isLocalHumanTurn()) {
                 game.highlightTimer = 1.25;
                 if (needsCallPocket()) {
@@ -433,39 +2108,26 @@
                 }
             }
             refreshHUD();
-// ... existing code ...
-        function playerTitle(p) {
-            const myRank = getPlayerRank(store.data.wins || 0).icon;
-            if (game.mode === 'p2p') {
-                const me = localPlayerNum();
-                return p === me ? `${myRank} ${userProfile.name}` : `${net.friendRankIcon || '🥉'} ${net.friendName || 'Друг'}`;
-            }
-            if (p === 1) return `${myRank} ${userProfile.name}`;
-            if (game.mode === 'ai' || game.mode === '9ball') {
-                return game.aiLevel === 'rookie' ? '🤖 Новичок' : (game.aiLevel === 'amateur' ? '🤖 Любитель' : '🤖 Профи');
-            }
-            return 'Игрок 2';
-        }
 
-        function aiRewardAmount() {
-            if (game.mode === 'p2p') return 250;
-            if (game.mode !== 'ai' && game.mode !== '9ball') return 100;
-            return game.aiLevel === 'rookie' ? 100 : (game.aiLevel === 'amateur' ? 200 : 350);
-        }
-
-        function spotBallSafely(ball) {
-            ball.pocketed = false;
-            ball.vx = 0; ball.vy = 0;
-            ball.wx = 0; ball.wy = 0; ball.wz = 0;
-            const cx = LX + PLAY_W / 2;
-            const baseY = TY + PLAY_H * 0.27;
-            for (let step = 0; step < 12; step++) {
-                const ty = baseY + step * (BALL_R * 2.15);
-                if (game.balls.every(o => o === ball || o.pocketed || Math.hypot(o.x - cx, o.y - ty) > BALL_R * 2.08)) {
-                    ball.x = cx; ball.y = ty; return;
+            if (game.mode === 'p2p' && net.connected) {
+                if (net.pendingVerifySnap) {
+                    applyAuthoritativeSync(net.pendingVerifySnap);
+                    net.pendingVerifySnap = null;
+                } else if (net.role === 'host') {
+                    sendP2P({
+                        type: 'sync_state',
+                        balls: captureBallsSnapshot(),
+                        player: game.player,
+                        groups: game.groups,
+                        ballInHand: game.ballInHand,
+                        isBreak: game.isBreak
+                    });
                 }
             }
-            ball.x = cx; ball.y = baseY;
+
+            if (!game.gameOver && game.mode === 'ai' && game.player === 2) {
+                beginAITurn();
+            }
         }
 
         function evaluatePool9(scratched, pottedObjs) {
@@ -474,7 +2136,6 @@
             const pName = playerTitle(p);
             const oppName = playerTitle(opp);
 
-            // Определяем минимальный номер, который был на столе ДО этого удара
             let requiredMin = 99;
             for (let i = 1; i < game.balls.length; i++) {
                 const b = game.balls[i];
@@ -526,7 +2187,6 @@
             const grp = game.groups[p];
             const pName = playerTitle(p);
             const oppName = playerTitle(opp);
-
             const myLeft = grp ? game.balls.filter(b => !b.pocketed && ballGroup(b.num) === grp).length : 7;
 
             if (eightIn) {
@@ -548,7 +2208,68 @@
                 openResultModal(localWon, `Победа: ${playerTitle(winner)}!`, msg, rew, localWon ? '🏆' : '🎱');
                 return;
             }
-// ... existing code ...
+
+            let foul = null;
+            if (scratched) foul = 'Биток в лузе';
+            else if (game.firstHit === null) foul = 'Промах по шарам';
+            else if (!game.isBreak && grp !== null) {
+                const hitGrp = ballGroup(game.firstHit);
+                if (myLeft > 0 && hitGrp !== grp) foul = 'Удар по чужому шару';
+                else if (myLeft === 0 && game.firstHit !== 8) foul = 'Нужно бить по 8-ке';
+            }
+
+            if (foul) {
+                game.player = opp;
+                game.ballInHand = true;
+                emitFloatingText('ШАР В РУКЕ', WORLD_W / 2, WORLD_H * 0.5, '#fbbf24');
+                showBanner(`Фол (${foul})! Ход: ${oppName}`, true);
+                return;
+            }
+
+            if (!game.isBreak && game.groups[1] === null && pottedObjs.length > 0) {
+                const firstObj = pottedObjs.find(n => n !== 8);
+                if (firstObj) {
+                    const chosen = ballGroup(firstObj);
+                    game.groups[p] = chosen;
+                    game.groups[opp] = chosen === 'solids' ? 'stripes' : 'solids';
+                    showToast(chosen === 'solids' ? `${pName}: Сплошные (1-7)` : `${pName}: Полосатые (9-15)`);
+                }
+            }
+
+            const curGrp = game.groups[p];
+            const pottedOwn = curGrp
+                ? pottedObjs.some(n => ballGroup(n) === curGrp)
+                : pottedObjs.length > 0;
+
+            if (pottedOwn) {
+                showBanner(`${pName} продолжает серию!`);
+            } else {
+                game.player = opp;
+                showBanner(`Ход: ${oppName}`);
+            }
+        }
+
+        /* =====================================================================
+           10. ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ (НОВИЧОК / ЛЮБИТЕЛЬ / ПРОФИ)
+        ===================================================================== */
+        function isPathClear(x1, y1, x2, y2, ignoreA, ignoreB) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const lenSq = dx * dx + dy * dy;
+            if (lenSq < 1) return true;
+            const minClear = BALL_R * 2.02;
+            for (let i = 0; i < game.balls.length; i++) {
+                const b = game.balls[i];
+                if (b.pocketed || b === ignoreA || b === ignoreB) continue;
+                const t = ((b.x - x1) * dx + (b.y - y1) * dy) / lenSq;
+                if (t <= 0.02 || t >= 0.98) continue;
+                const px = x1 + dx * t;
+                const py = y1 + dy * t;
+                if (Math.hypot(b.x - px, b.y - py) < minClear) return false;
+            }
+            return true;
+        }
+
         function getAITargetBalls() {
             if (game.mode === '9ball') {
                 const minN = lowestBallOnTable();
@@ -559,15 +2280,80 @@
             const own = game.balls.filter(b => !b.pocketed && ballGroup(b.num) === g);
             return own.length > 0 ? own : game.balls.filter(b => !b.pocketed && b.num === 8);
         }
-// ... existing code ...
+
+        function computeAIShot() {
+            const cue = cueBall();
+            const targets = getAITargetBalls();
+            if (!cue || targets.length === 0) return { angle: -Math.PI / 2, power: 0.65, spinX: 0, spinY: 0, pocketIdx: 0 };
+
+            if (game.ballInHand) {
+                const t = targets[0];
+                let bestPos = null;
+                for (let k = 0; k < POCKETS.length; k++) {
+                    const pk = POCKETS[k];
+                    const vx = t.x - pk.x;
+                    const vy = t.y - pk.y;
+                    const d = Math.hypot(vx, vy) || 1;
+                    const px = t.x + (vx / d) * 140;
+                    const py = t.y + (vy / d) * 140;
+                    if (px > LX + BALL_R + 12 && px < RX - BALL_R - 12 && py > TY + BALL_R + 12 && py < BY - BALL_R - 12) {
+                        if (game.balls.every(o => o === cue || o.pocketed || Math.hypot(o.x - px, o.y - py) > BALL_R * 2.3)) {
+                            bestPos = { x: px, y: py };
+                            break;
+                        }
+                    }
+                }
+                if (bestPos) { cue.x = bestPos.x; cue.y = bestPos.y; }
+                game.ballInHand = false;
+            }
+
+            let best = null;
+            let bestScore = -1e9;
+
+            for (let i = 0; i < targets.length; i++) {
+                const t = targets[i];
+                for (let k = 0; k < POCKETS.length; k++) {
+                    const pk = POCKETS[k];
+                    const tx = pk.x - t.x;
+                    const ty = pk.y - t.y;
+                    const distTP = Math.hypot(tx, ty);
+                    if (distTP < 1) continue;
+                    const gx = t.x - (tx / distTP) * (BALL_R * 2);
+                    const gy = t.y - (ty / distTP) * (BALL_R * 2);
+
+                    const cx = gx - cue.x;
+                    const cy = gy - cue.y;
+                    const distCG = Math.hypot(cx, cy);
+                    if (distCG < 1) continue;
+
+                    const cutCos = (cx * tx + cy * ty) / (distCG * distTP);
+                    if (cutCos < 0.18) continue;
+
+                    const clear1 = isPathClear(cue.x, cue.y, gx, gy, cue, t);
+                    const clear2 = isPathClear(t.x, t.y, pk.x, pk.y, cue, t);
+                    if (!clear1 || !clear2) continue;
+
+                    const score = cutCos * 420 - distCG * 0.35 - distTP * 0.45;
+                    const spinY = game.aiLevel === 'pro' ? (cutCos > 0.7 ? -0.25 : 0.15) : 0;
                     if (score > bestScore) {
                         bestScore = score;
                         const pwr = Math.min(0.88, Math.max(0.32, (distCG + distTP * 1.15) / 1080 + (1 - cutCos) * 0.22));
-                        best = { angle: Math.atan2(cy, cx), power: pwr, spinX, spinY, pocketIdx: POCKETS.indexOf(pk) };
+                        best = { angle: Math.atan2(cy, cx), power: pwr, spinX: 0, spinY, pocketIdx: k };
                     }
                 }
             }
-// ... existing code ...
+
+            if (!best) {
+                const t = targets[0];
+                best = {
+                    angle: Math.atan2(t.y - cue.y, t.x - cue.x),
+                    power: 0.58,
+                    spinX: 0,
+                    spinY: 0,
+                    pocketIdx: 0
+                };
+            }
+
             const spread = game.aiLevel === 'rookie' ? 0.055 : (game.aiLevel === 'amateur' ? 0.017 : 0.0028);
             best.angle += (Math.random() - 0.5) * spread * 2;
             if (needsCallPocket()) {
@@ -575,16 +2361,145 @@
             }
             return best;
         }
-// ... existing code ...
+
+        function beginAITurn() {
+            game.aiPlan = computeAIShot();
+            game.aiState = 'aiming';
+            game.aiTimer = 0.65;
+            wakeLoop();
+        }
+
         function updateAI(dt) {
             if ((game.mode !== 'ai' && game.mode !== '9ball') || game.player !== 2 || game.isMoving || game.gameOver || game.aiState === 'idle') return;
-// ... existing code ...
-                if (game.mode === '9ball') {
-                    const minN = lowestBallOnTable();
-                    if (minN !== null && hitBall.num !== minN) foulAim = true;
-                } else if (game.mode === 'ai' || game.mode === '2p' || game.mode === 'p2p') {
-                    const g = game.groups[game.player];
-// ... existing code ...
+            const plan = game.aiPlan;
+            if (!plan) return;
+
+            if (game.aiState === 'aiming') {
+                let diff = plan.angle - game.aimAngle;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                game.aimAngle += diff * Math.min(1, dt * 8);
+                game.aiTimer -= dt;
+                if (game.aiTimer <= 0 && Math.abs(diff) < 0.04) {
+                    game.aimAngle = plan.angle;
+                    game.aiState = 'pulling';
+                    game.aiTimer = 0.45;
+                }
+            } else if (game.aiState === 'pulling') {
+                game.aiTimer -= dt;
+                game.pullPower = plan.power * Math.min(1, (0.45 - game.aiTimer) / 0.35);
+                if (game.aiTimer <= 0) {
+                    game.aiState = 'idle';
+                    fireCueShot(plan.power, plan.spinX, plan.spinY);
+                }
+            }
+        }
+
+        /* =====================================================================
+           11. РЕНДЕРИНГ СТОЛА, ПСЕВДО-3D ШАРОВ И ФИЗИЧЕСКОГО ПРИЦЕЛА
+        ===================================================================== */
+        function renderBall3D(x, y, num, scale = 1, rollX = 0, rollY = 0) {
+            const r = BALL_R * scale;
+            const col = BALL_PALETTE[num] || '#ffffff';
+
+            const sSize = SHADOW_SIZE * scale;
+            ctx.drawImage(shadowCanvas, x - sSize * 0.44 + 3 * scale, y - sSize * 0.44 + 4 * scale, sSize, sSize);
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.clip();
+
+            if (num >= 9) {
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(x - r, y - r, r * 2, r * 2);
+                ctx.fillStyle = col;
+                const bandOffset = Math.sin(rollY * Math.PI) * r * 0.42;
+                ctx.fillRect(x - r, y - r * 0.56 + bandOffset, r * 2, r * 1.12);
+            } else {
+                ctx.fillStyle = col;
+                ctx.fillRect(x - r, y - r, r * 2, r * 2);
+            }
+
+            if (num > 0) {
+                const ox = Math.sin(rollX * Math.PI) * r * 0.28;
+                const oy = Math.sin(rollY * Math.PI) * r * 0.28;
+                ctx.fillStyle = '#f8fafc';
+                ctx.beginPath();
+                ctx.arc(x + ox, y + oy, r * 0.46, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.fillStyle = '#0f172a';
+                ctx.font = `900 ${Math.round(r * 0.62)}px Inter, sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(String(num), x + ox, y + oy + 0.5);
+            } else {
+                const ox = Math.sin(rollX * Math.PI) * r * 0.45;
+                const oy = Math.sin(rollY * Math.PI) * r * 0.45;
+                ctx.fillStyle = '#e11d48';
+                ctx.beginPath();
+                ctx.arc(x + ox, y + oy, r * 0.16, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            const shade = ctx.createRadialGradient(x - r * 0.32, y - r * 0.35, r * 0.08, x, y, r * 1.05);
+            shade.addColorStop(0, 'rgba(255,255,255,0.52)');
+            shade.addColorStop(0.28, 'rgba(255,255,255,0.08)');
+            shade.addColorStop(0.75, 'rgba(0,0,0,0.12)');
+            shade.addColorStop(1, 'rgba(0,0,0,0.48)');
+            ctx.fillStyle = shade;
+            ctx.fillRect(x - r, y - r, r * 2, r * 2);
+
+            ctx.restore();
+        }
+
+        function traceAimRay(cue, dx, dy, maxDist) {
+            let bestT = maxDist;
+            let hitBall = null;
+
+            const rSum = BALL_R * 2;
+            const rSumSq = rSum * rSum;
+            for (let i = 1; i < game.balls.length; i++) {
+                const b = game.balls[i];
+                if (b.pocketed) continue;
+                const fx = b.x - cue.x;
+                const fy = b.y - cue.y;
+                const proj = fx * dx + fy * dy;
+                if (proj <= 0) continue;
+                const perpSq = (fx * fx + fy * fy) - proj * proj;
+                if (perpSq < rSumSq) {
+                    const thc = Math.sqrt(rSumSq - perpSq);
+                    const t = proj - thc;
+                    if (t > 0 && t < bestT) {
+                        bestT = t;
+                        hitBall = b;
+                    }
+                }
+            }
+
+            if (dx < -0.0001) bestT = Math.min(bestT, (LX + BALL_R - cue.x) / dx);
+            if (dx >  0.0001) bestT = Math.min(bestT, (RX - BALL_R - cue.x) / dx);
+            if (dy < -0.0001) bestT = Math.min(bestT, (TY + BALL_R - cue.y) / dy);
+            if (dy >  0.0001) bestT = Math.min(bestT, (BY - BALL_R - cue.y) / dy);
+
+            bestT = Math.max(0, bestT);
+            return {
+                x: cue.x + dx * bestT,
+                y: cue.y + dy * bestT,
+                dist: bestT,
+                hitBall
+            };
+        }
+
+        function renderAimAndCue() {
+            const cue = cueBall();
+            if (!cue || cue.pocketed || game.isMoving || game.gameOver) return;
+
+            const humanTurn = isLocalHumanTurn();
+            const showForOther = (game.mode === 'p2p' && net.connected) || ((game.mode === 'ai' || game.mode === '9ball') && game.player === 2);
+            if (!humanTurn && !showForOther) return;
+
             if (game.ballInHand && humanTurn && !game.isMoving) {
                 ctx.save();
                 ctx.translate(cue.x, cue.y);
@@ -599,7 +2514,6 @@
                 ctx.restore();
             }
 
-            // Турнирный заказ лузы на чёрную восьмёрку (золотые пульсирующие кольца)
             if (needsCallPocket() && !game.isMoving && !game.replaying) {
                 const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.007);
                 ctx.save();
@@ -625,14 +2539,164 @@
                 ctx.restore();
             }
 
+            const dx = Math.cos(game.aimAngle);
+            const dy = Math.sin(game.aimAngle);
+            const skin = CUES[store.data.cue] || CUES.wood;
+
             if (game.strikeAnim <= 0 && !game.replaying) {
-// ... existing code ...
-            for (let i = 0; i < game.balls.length; i++) {
-                const b = game.balls[i];
-                if (!b.pocketed) renderBall3D(b.x, b.y, b.num, 1, b.rollX, b.rollY, b.rollDist, b.moveAng);
+                const hit = traceAimRay(cue, dx, dy, 900);
+                let foulAim = false;
+                if (hit.hitBall && humanTurn) {
+                    if (game.mode === '9ball') {
+                        const minN = lowestBallOnTable();
+                        if (minN !== null && hit.hitBall.num !== minN) foulAim = true;
+                    } else if (game.mode === 'ai' || game.mode === '2p' || game.mode === 'p2p') {
+                        const g = game.groups[game.player];
+                        if (g !== null) {
+                            const rem = game.balls.filter(b => !b.pocketed && ballGroup(b.num) === g).length;
+                            if (rem > 0 && ballGroup(hit.hitBall.num) !== g) foulAim = true;
+                            if (rem === 0 && hit.hitBall.num !== 8) foulAim = true;
+                        }
+                    }
+                }
+
+                ctx.save();
+                ctx.strokeStyle = foulAim ? 'rgba(244, 63, 94, 0.85)' : 'rgba(255, 255, 255, 0.72)';
+                ctx.lineWidth = 2.2;
+                ctx.setLineDash([7, 7]);
+                ctx.beginPath();
+                ctx.moveTo(cue.x + dx * BALL_R, cue.y + dy * BALL_R);
+                ctx.lineTo(hit.x, hit.y);
+                ctx.stroke();
+
+                ctx.setLineDash([]);
+                ctx.strokeStyle = foulAim ? '#fb7185' : 'rgba(255,255,255,0.85)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(hit.x, hit.y, BALL_R, 0, Math.PI * 2);
+                ctx.stroke();
+
+                if (hit.hitBall) {
+                    const b = hit.hitBall;
+                    const nx = (b.x - hit.x) / (BALL_R * 2);
+                    const ny = (b.y - hit.y) / (BALL_R * 2);
+                    const targetLen = Math.min(skin.aimLen * 0.65, 220);
+
+                    ctx.strokeStyle = foulAim ? 'rgba(244, 63, 94, 0.9)' : 'rgba(52, 211, 153, 0.92)';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.moveTo(b.x, b.y);
+                    ctx.lineTo(b.x + nx * targetLen, b.y + ny * targetLen);
+                    ctx.stroke();
+
+                    const dot = dx * nx + dy * ny;
+                    const tx = dx - dot * nx;
+                    const ty = dy - dot * ny;
+                    const follow = -game.uiSpinY * 0.85;
+                    const c1x = hit.x + tx * 45;
+                    const c1y = hit.y + ty * 45;
+                    const endX = hit.x + (tx + dx * follow) * 90;
+                    const endY = hit.y + (ty + dy * follow) * 90;
+
+                    ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+                    ctx.lineWidth = 2.2;
+                    ctx.beginPath();
+                    ctx.moveTo(hit.x, hit.y);
+                    ctx.quadraticCurveTo(c1x, c1y, endX, endY);
+                    ctx.stroke();
+                }
+                ctx.restore();
             }
 
-            // Мягкая подсветка «своих» целевых шаров в начале хода (1.25 сек)
+            const pullBack = game.strikeAnim > 0
+                ? game.strikeAnim * (18 + game.pendingPower * 95)
+                : (12 + game.pullPower * 105);
+
+            ctx.save();
+            ctx.translate(cue.x, cue.y);
+            ctx.rotate(game.aimAngle + Math.PI);
+
+            const cueLen = 300;
+            const startX = BALL_R + pullBack;
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.beginPath();
+            ctx.moveTo(startX, 5);
+            ctx.lineTo(startX + cueLen, 9);
+            ctx.lineTo(startX + cueLen, 2);
+            ctx.lineTo(startX, 1);
+            ctx.closePath();
+            ctx.fill();
+
+            const cg = ctx.createLinearGradient(startX, 0, startX + cueLen, 0);
+            cg.addColorStop(0, '#f8fafc');
+            cg.addColorStop(0.04, skin.c1);
+            cg.addColorStop(0.55, skin.c2);
+            cg.addColorStop(0.56, skin.grip);
+            cg.addColorStop(1, '#020617');
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.moveTo(startX, -3.2);
+            ctx.lineTo(startX + cueLen, -7);
+            ctx.lineTo(startX + cueLen, 7);
+            ctx.lineTo(startX, 3.2);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(startX - 3, -3.2, 4, 6.4);
+            ctx.restore();
+        }
+
+        function renderEffects() {
+            for (let i = 0; i < MAX_PK_ANIMS; i++) {
+                const a = pocketAnims[i];
+                if (!a.active) continue;
+                const s = Math.max(0.15, 1 - a.t * 0.85);
+                const x = a.x + (a.tx - a.x) * a.t;
+                const y = a.y + (a.ty - a.y) * a.t;
+                renderBall3D(x, y, a.num, s, 0, 0);
+            }
+            for (let i = 0; i < MAX_PARTICLES; i++) {
+                const p = particles[i];
+                if (!p.active) continue;
+                ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+
+            for (let i = 0; i < MAX_FLOATS; i++) {
+                const f = floatTexts[i];
+                if (!f.active) continue;
+                ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
+                ctx.font = '900 22px Inter, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.strokeStyle = 'rgba(2,6,23,0.85)';
+                ctx.lineWidth = 4;
+                ctx.strokeText(f.text, f.x, f.y);
+                ctx.fillStyle = f.color;
+                ctx.fillText(f.text, f.x, f.y);
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function renderFrame() {
+            ctx.save();
+            if (game.shakeTime > 0) {
+                const mag = game.shakeTime * 34;
+                ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+            }
+
+            ctx.drawImage(tableCanvas, 0, 0);
+
+            for (let i = 0; i < game.balls.length; i++) {
+                const b = game.balls[i];
+                if (!b.pocketed) renderBall3D(b.x, b.y, b.num, 1, b.rollX, b.rollY);
+            }
+
             if (game.highlightTimer > 0 && !game.isMoving && !game.gameOver && isLocalHumanTurn()) {
                 const alpha = Math.min(1, game.highlightTimer) * (0.45 + 0.55 * Math.sin(game.highlightTimer * 12));
                 const grp = game.groups[game.player];
@@ -662,8 +2726,15 @@
 
             renderAimAndCue();
             renderEffects();
+            ctx.restore();
         }
-// ... existing code ...
+
+        /* =====================================================================
+           12. СПЯЩИЙ ЦИКЛ РЕНДЕРА (WAKE LOOP) И ПОВТОР 0.5X
+        ===================================================================== */
+        let rafId = null;
+        let lastFrameTs = 0;
+
         function shouldKeepLoopAlive() {
             if (game.isMoving || game.strikeAnim > 0 || game.shakeTime > 0 || game.replaying) return true;
             if (game.highlightTimer > 0) return true;
@@ -674,7 +2745,144 @@
             if (hasActiveEffects()) return true;
             return false;
         }
-// ... existing code ...
+
+        function wakeLoop() {
+            if (rafId !== null) return;
+            lastFrameTs = performance.now();
+            rafId = requestAnimationFrame(loop);
+        }
+
+        function loop(ts) {
+            rafId = null;
+            const realDt = Math.min(0.05, (ts - lastFrameTs) / 1000);
+            lastFrameTs = ts;
+
+            if (game.shakeTime > 0) game.shakeTime = Math.max(0, game.shakeTime - realDt);
+            if (game.highlightTimer > 0 && !game.isMoving) game.highlightTimer = Math.max(0, game.highlightTimer - realDt);
+
+            if (game.mode === 'p2p' && net.connected && !game.isMoving && !game.gameOver) {
+                game.turnTimeLeft = Math.max(0, game.turnTimeLeft - realDt);
+                const tEl = document.getElementById('turnTimerBadge');
+                tEl.textContent = `⏱ ${Math.ceil(game.turnTimeLeft)}с`;
+                if (game.turnTimeLeft <= 0 && isLocalHumanTurn()) {
+                    game.turnTimeLeft = 35;
+                    game.player = game.player === 1 ? 2 : 1;
+                    game.ballInHand = true;
+                    sendP2P({ type: 'timeout_foul', nextPlayer: game.player });
+                    showBanner('⏱ Время вышло! Ход перешёл сопернику', true);
+                    refreshHUD();
+                }
+            }
+
+            if (game.strikeAnim > 0) {
+                game.strikeAnim -= realDt * 9.5;
+                if (game.strikeAnim <= 0) {
+                    game.strikeAnim = 0;
+                    executeStrikeImpulse(game.replaying);
+                }
+            }
+
+            if (game.isMoving) {
+                const simDt = game.replaying ? realDt * 0.5 : realDt;
+                game.physAcc += simDt;
+                let guard = 0;
+                while (game.physAcc >= FIXED_DT && guard < 18) {
+                    stepPhysicsFixed(FIXED_DT);
+                    game.physAcc -= FIXED_DT;
+                    guard++;
+                }
+                if (allBallsStopped()) {
+                    game.isMoving = false;
+                    game.physAcc = 0;
+                    onTurnFinished();
+                }
+            }
+
+            updateAI(realDt);
+
+            for (let i = 0; i < MAX_PARTICLES; i++) {
+                const p = particles[i];
+                if (!p.active) continue;
+                p.x += p.vx * realDt;
+                p.y += p.vy * realDt;
+                p.vx *= 0.94; p.vy *= 0.94;
+                p.life -= realDt;
+                if (p.life <= 0) p.active = false;
+            }
+            for (let i = 0; i < MAX_FLOATS; i++) {
+                const f = floatTexts[i];
+                if (!f.active) continue;
+                f.y -= 36 * realDt;
+                f.life -= realDt;
+                if (f.life <= 0) f.active = false;
+            }
+            for (let i = 0; i < MAX_PK_ANIMS; i++) {
+                const a = pocketAnims[i];
+                if (!a.active) continue;
+                a.t += realDt * 5.2;
+                if (a.t >= 1) a.active = false;
+            }
+
+            renderFrame();
+
+            if (shouldKeepLoopAlive()) {
+                rafId = requestAnimationFrame(loop);
+            }
+        }
+
+        document.getElementById('replayBtn').addEventListener('click', () => {
+            if (game.isMoving || game.replaying || !game.lastShotRecord) return;
+            game.postReplaySnap = captureBallsSnapshot();
+            restoreBallsSnapshot(game.lastShotRecord.balls);
+            game.aimAngle = game.lastShotRecord.angle;
+            game.uiSpinX = game.lastShotRecord.spinX;
+            game.uiSpinY = game.lastShotRecord.spinY;
+            game.pendingPower = game.lastShotRecord.power;
+            game.replaying = true;
+            game.strikeAnim = 1.0;
+            showToast('🎥 Повтор удара 0.5x');
+            wakeLoop();
+        });
+
+        /* =====================================================================
+           13. АДАПТИВНЫЙ РАЗМЕР ХОЛСТА (DPR <= 2) И СЕНСОРНОЕ УПРАВЛЕНИЕ
+        ===================================================================== */
+        let canvasScale = 1;
+        function resizeCanvas() {
+            const rect = canvasHost.getBoundingClientRect();
+            const availW = Math.max(200, rect.width);
+            const availH = Math.max(300, rect.height);
+            const ratio = WORLD_W / WORLD_H;
+
+            let cssW = availW;
+            let cssH = cssW / ratio;
+            if (cssH > availH) {
+                cssH = availH;
+                cssW = cssH * ratio;
+            }
+
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            canvas.style.width = `${Math.floor(cssW)}px`;
+            canvas.style.height = `${Math.floor(cssH)}px`;
+            canvas.width = Math.round(WORLD_W * dpr);
+            canvas.height = Math.round(WORLD_H * dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            canvasScale = WORLD_W / cssW;
+            renderFrame();
+        }
+
+        function clientToWorld(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: (clientX - rect.left) * canvasScale,
+                y: (clientY - rect.top) * canvasScale
+            };
+        }
+
+        let canvasPtrId = null;
+        let dragMode = 'aim';
+        let lastAng = 0;
+
         canvas.addEventListener('pointerdown', (e) => {
             sfx.unlock();
             if (inputLocked()) return;
@@ -683,7 +2891,6 @@
 
             const pt = clientToWorld(e.clientX, e.clientY);
 
-            // Выбор лузы касанием при игре по чёрной восьмёрке (Call Pocket)
             if (needsCallPocket()) {
                 for (let idx = 0; idx < POCKETS.length; idx++) {
                     if (Math.hypot(pt.x - POCKETS[idx].x, pt.y - POCKETS[idx].y) < 58) {
@@ -699,12 +2906,83 @@
                 }
             }
 
-            canvas.setPointerCapture(e.pointerId);
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
             canvasPtrId = e.pointerId;
             game.pointerActive = true;
 
             const distCue = Math.hypot(pt.x - cue.x, pt.y - cue.y);
-// ... existing code ...
+            if (game.ballInHand && distCue < 65) {
+                dragMode = 'place';
+            } else {
+                dragMode = 'aim';
+                lastAng = Math.atan2(pt.y - cue.y, pt.x - cue.x);
+                if (distCue > 45) {
+                    let diff = lastAng - game.aimAngle;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    if (Math.abs(diff) > 0.35) game.aimAngle = lastAng;
+                }
+            }
+            wakeLoop();
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== canvasPtrId || inputLocked()) return;
+            const cue = cueBall();
+            if (!cue || cue.pocketed) return;
+            const pt = clientToWorld(e.clientX, e.clientY);
+
+            if (dragMode === 'place' && game.ballInHand) {
+                const nx = Math.max(LX + BALL_R + 2, Math.min(RX - BALL_R - 2, pt.x));
+                const ny = Math.max(TY + BALL_R + 2, Math.min(BY - BALL_R - 2, pt.y));
+                const ok = game.balls.every(o => o === cue || o.pocketed || Math.hypot(o.x - nx, o.y - ny) > BALL_R * 2.08);
+                if (ok) {
+                    cue.x = nx; cue.y = ny;
+                    broadcastLiveAim();
+                }
+            } else {
+                const curAng = Math.atan2(pt.y - cue.y, pt.x - cue.x);
+                let delta = curAng - lastAng;
+                while (delta > Math.PI) delta -= Math.PI * 2;
+                while (delta < -Math.PI) delta += Math.PI * 2;
+                lastAng = curAng;
+
+                const absD = Math.abs(delta);
+                const sens = absD < 0.015 ? 0.32 : (absD < 0.045 ? 0.65 : 1.0);
+                game.aimAngle += delta * sens;
+                broadcastLiveAim();
+            }
+            wakeLoop();
+        });
+
+        function endCanvasPtr(e) {
+            if (e.pointerId !== canvasPtrId) return;
+            canvasPtrId = null;
+            game.pointerActive = false;
+            wakeLoop();
+        }
+        canvas.addEventListener('pointerup', endCanvasPtr);
+        canvas.addEventListener('pointercancel', endCanvasPtr);
+
+        const powerFillV = document.getElementById('powerFillV');
+        const powerKnobV = document.getElementById('powerKnobV');
+        const pctV = document.getElementById('pctV');
+        const powerFillH = document.getElementById('powerFillH');
+        const powerKnobH = document.getElementById('powerKnobH');
+        const pctH = document.getElementById('pctH');
+
+        function setSliderUI(ratio) {
+            const p = Math.max(0, Math.min(1, ratio));
+            const pct = Math.round(p * 100);
+            powerFillV.style.height = `${pct}%`;
+            powerKnobV.style.transform = `translateY(${Math.round(p * 130)}px)`;
+            pctV.textContent = `${pct}%`;
+
+            powerFillH.style.width = `${pct}%`;
+            powerKnobH.style.transform = `translateX(${-Math.round(p * 130)}px)`;
+            pctH.textContent = `${pct}%`;
+        }
+
         function bindPowerTrack(trackEl, isHorizontal) {
             let dragging = false;
             let canceled = false;
@@ -719,7 +2997,7 @@
                 game.pointerActive = true;
                 originMain = isHorizontal ? e.clientX : e.clientY;
                 originCross = isHorizontal ? e.clientY : e.clientX;
-                trackEl.setPointerCapture(e.pointerId);
+                try { trackEl.setPointerCapture(e.pointerId); } catch (_) {}
                 haptic('select');
                 wakeLoop();
             });
@@ -727,21 +3005,24 @@
             trackEl.addEventListener('pointermove', (e) => {
                 if (!dragging || inputLocked()) return;
                 const crossDelta = Math.abs((isHorizontal ? e.clientY : e.clientX) - originCross);
-                // Безопасная отмена удара отведением пальца вбок от ползунка
                 if (crossDelta > 54) {
                     if (!canceled) {
                         canceled = true;
+                        trackEl.classList.add('is-canceled');
                         game.pullPower = 0;
                         setSliderUI(0);
-                        pctV.textContent = 'ОТМ';
-                        pctH.textContent = 'ОТМ';
+                        pctV.textContent = '×';
+                        pctH.textContent = '×';
                         haptic('notify', 'warning');
                         broadcastLiveAim();
                     }
                     wakeLoop();
                     return;
                 }
-                if (canceled && crossDelta < 34) canceled = false;
+                if (canceled && crossDelta < 34) {
+                    canceled = false;
+                    trackEl.classList.remove('is-canceled');
+                }
                 if (canceled) return;
 
                 const rect = trackEl.getBoundingClientRect();
@@ -756,6 +3037,7 @@
             const endSlide = () => {
                 if (!dragging) return;
                 dragging = false;
+                trackEl.classList.remove('is-canceled');
                 game.pointerActive = false;
                 if (!canceled && game.pullPower > 0.055 && !inputLocked()) {
                     fireCueShot(game.pullPower);
@@ -772,7 +3054,78 @@
             trackEl.addEventListener('pointerup', endSlide);
             trackEl.addEventListener('pointercancel', endSlide);
         }
-// ... existing code ...
+
+        bindPowerTrack(document.getElementById('powerTrackV'), false);
+        bindPowerTrack(document.getElementById('powerTrackH'), true);
+
+        /* =====================================================================
+           14. КРУПНОЕ ОКНО ВЫБОРА ВИНТА БИТКА
+        ===================================================================== */
+        const spinOverlay = document.getElementById('spinOverlay');
+        const spinBallPad = document.getElementById('spinBallPad');
+        const bigSpinDot = document.getElementById('bigSpinDot');
+        const miniSpinDot = document.getElementById('miniSpinDot');
+        const spinLabelText = document.getElementById('spinLabelText');
+        let spinDragging = false;
+        let autoCloseSpinTimer = null;
+
+        function updateSpinDotsUI() {
+            const xPct = 50 + game.uiSpinX * 36;
+            const yPct = 50 + game.uiSpinY * 36;
+            bigSpinDot.style.left = `${xPct}%`;
+            bigSpinDot.style.top = `${yPct}%`;
+            miniSpinDot.style.left = `${xPct}%`;
+            miniSpinDot.style.top = `${yPct}%`;
+
+            const labels = [];
+            if (game.uiSpinY < -0.18) labels.push('Накат');
+            else if (game.uiSpinY > 0.18) labels.push('Оттяжка');
+            if (game.uiSpinX < -0.18) labels.push('Левый винт');
+            else if (game.uiSpinX > 0.18) labels.push('Правый винт');
+            spinLabelText.textContent = labels.length ? labels.join(' + ') : 'Центр (без винта)';
+        }
+
+        function resetSpinUI() {
+            game.uiSpinX = 0;
+            game.uiSpinY = 0;
+            updateSpinDotsUI();
+        }
+
+        function setSpinFromEvent(e) {
+            const rect = spinBallPad.getBoundingClientRect();
+            const r = rect.width / 2;
+            let nx = (e.clientX - (rect.left + r)) / (r * 0.78);
+            let ny = (e.clientY - (rect.top + r)) / (r * 0.78);
+            const len = Math.hypot(nx, ny);
+            if (len > 1) { nx /= len; ny /= len; }
+            game.uiSpinX = nx;
+            game.uiSpinY = ny;
+            updateSpinDotsUI();
+            wakeLoop();
+        }
+
+        document.getElementById('openSpinBtn').addEventListener('click', () => {
+            sfx.unlock();
+            clearTimeout(autoCloseSpinTimer);
+            spinOverlay.classList.remove('hidden');
+        });
+        document.getElementById('closeSpinBtn').addEventListener('click', () => spinOverlay.classList.add('hidden'));
+        document.getElementById('resetSpinBtn').addEventListener('click', () => {
+            resetSpinUI();
+            sfx.chalk();
+            spinOverlay.classList.add('hidden');
+            wakeLoop();
+        });
+
+        spinBallPad.addEventListener('pointerdown', (e) => {
+            clearTimeout(autoCloseSpinTimer);
+            spinDragging = true;
+            try { spinBallPad.setPointerCapture(e.pointerId); } catch (_) {}
+            setSpinFromEvent(e);
+        });
+        spinBallPad.addEventListener('pointermove', (e) => {
+            if (spinDragging) setSpinFromEvent(e);
+        });
         function finishSpinPick() {
             if (!spinDragging) return;
             spinDragging = false;
@@ -783,7 +3136,45 @@
                 wakeLoop();
             }, 180);
         }
-// ... existing code ...
+        spinBallPad.addEventListener('pointerup', finishSpinPick);
+        spinBallPad.addEventListener('pointercancel', finishSpinPick);
+
+        /* =====================================================================
+           15. ИНТЕРФЕЙС HUD, ШТОРКА МЕНЮ, МАГАЗИН И ПРОФИЛЬ
+        ===================================================================== */
+        let bannerTimer = null;
+        function showBanner(text, urgent = false) {
+            const el = document.getElementById('statusBanner');
+            el.textContent = text;
+            el.className = `pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full text-xs font-bold shadow-xl whitespace-nowrap max-w-[92%] truncate transition-opacity duration-300 opacity-100 backdrop-blur-md ${
+                urgent
+                    ? 'bg-[#d6b26e] text-[#16110a] border border-[#fff2d6]/60'
+                    : 'bg-[#120f0c]/92 text-[#f3eee4] border border-[#d6b26e]/30'
+            }`;
+            clearTimeout(bannerTimer);
+            bannerTimer = setTimeout(() => el.classList.replace('opacity-100', 'opacity-0'), 2800);
+        }
+
+        let toastTimer = null;
+        function showToast(text) {
+            const el = document.getElementById('toastBox');
+            el.textContent = text;
+            el.classList.replace('opacity-0', 'opacity-100');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => el.classList.replace('opacity-100', 'opacity-0'), 2000);
+        }
+
+        function syncBalancesUI() {
+            document.getElementById('menuCoinsPill').textContent = `${store.data.coins || 0} 🪙`;
+        }
+
+        function groupLabel(grp) {
+            if (!grp) return 'Открыт';
+            const left = game.balls.filter(b => !b.pocketed && ballGroup(b.num) === grp).length;
+            if (left === 0) return 'На 8-ку!';
+            return grp === 'solids' ? `Сплош. (${left})` : `Полос. (${left})`;
+        }
+
         function renderMiniBallsStrip(elId, grp, is9Ball = false) {
             const el = document.getElementById(elId);
             if (!el) return;
@@ -866,11 +3257,11 @@
                 const p1Pill = document.getElementById('p1Pill');
                 const p2Pill = document.getElementById('p2Pill');
                 if (game.player === 1) {
-                    p1Pill.className = 'flex-1 min-w-0 px-2 py-1 rounded-xl bg-emerald-500/20 active-turn-ring flex flex-col justify-center gap-0.5 transition';
-                    p2Pill.className = 'flex-1 min-w-0 px-2 py-1 rounded-xl bg-slate-800/70 opacity-60 flex flex-col justify-center gap-0.5 transition';
+                    p1Pill.className = 'turn-pill-active flex-1 min-w-0 px-2.5 py-1 rounded-xl flex flex-col justify-center gap-0.5 transition-all';
+                    p2Pill.className = 'turn-pill-idle flex-1 min-w-0 px-2.5 py-1 rounded-xl flex flex-col justify-center gap-0.5 transition-all';
                 } else {
-                    p2Pill.className = 'flex-1 min-w-0 px-2 py-1 rounded-xl bg-sky-500/20 active-turn-ring flex flex-col justify-center gap-0.5 transition';
-                    p1Pill.className = 'flex-1 min-w-0 px-2 py-1 rounded-xl bg-slate-800/70 opacity-60 flex flex-col justify-center gap-0.5 transition';
+                    p2Pill.className = 'turn-pill-active flex-1 min-w-0 px-2.5 py-1 rounded-xl flex flex-col justify-center gap-0.5 transition-all';
+                    p1Pill.className = 'turn-pill-idle flex-1 min-w-0 px-2.5 py-1 rounded-xl flex flex-col justify-center gap-0.5 transition-all';
                 }
             } else if (game.mode === 'trick') {
                 trick.classList.remove('hidden'); trick.classList.add('flex');
@@ -894,47 +3285,271 @@
                 }
                 document.getElementById('blitzShotsHud').textContent = game.shots;
             } else {
-// ... existing code ...
+                solo.classList.remove('hidden'); solo.classList.add('flex');
+                document.getElementById('soloScoreHud').textContent = game.soloScore;
+                document.getElementById('soloComboHud').textContent = `x${Math.max(1, game.combo)}`;
+                document.getElementById('soloBestHud').textContent = store.data.bestSolo || 0;
+            }
+        }
+
+        const menuSheet = document.getElementById('menuSheet');
+        function openMenuSheet(tab = 'modes') {
+            populateModesTab();
+            populateShopTab();
+            populateProfileTab();
+            switchMenuTab(tab);
+            menuSheet.classList.remove('hidden');
+        }
+        function closeMenuSheet() {
+            menuSheet.classList.add('hidden');
+            wakeLoop();
+        }
+        document.getElementById('openMenuBtn').addEventListener('click', () => { sfx.unlock(); openMenuSheet('modes'); });
+        document.getElementById('closeMenuBtn').addEventListener('click', closeMenuSheet);
+        menuSheet.addEventListener('click', (e) => { if (e.target === menuSheet) closeMenuSheet(); });
+
+        function switchMenuTab(tab) {
+            const map = { modes: 'tabPanelModes', online: 'tabPanelOnline', shop: 'tabPanelShop', profile: 'tabPanelProfile' };
+            Object.entries(map).forEach(([k, id]) => {
+                document.getElementById(id).classList.toggle('hidden', k !== tab);
+            });
+            document.querySelectorAll('.menuTabBtn').forEach(btn => {
+                const active = btn.dataset.tab === tab;
+                btn.className = active
+                    ? 'menuTabBtn h-9 rounded-xl text-xs font-extrabold bg-[#d6b26e] text-[#16110a] shadow-sm transition'
+                    : 'menuTabBtn h-9 rounded-xl text-xs font-bold text-[#988e80] hover:text-[#f3eee4] transition';
+            });
+        }
+        document.querySelectorAll('.menuTabBtn').forEach(btn => btn.addEventListener('click', () => switchMenuTab(btn.dataset.tab)));
+
         function populateModesTab() {
             const doneToday = store.data.dailyDoneDate === getTodayDateKey();
-            const dailyBadge = document.getElementById('dailyStatusBadge');
-            if (dailyBadge) dailyBadge.textContent = doneToday ? '✅ Пройден' : '+200 🪙';
+            document.getElementById('dailyStatusBadge').textContent = doneToday ? 'Пройден ✓' : '+200 🪙';
 
             document.querySelectorAll('.aiPickBtn').forEach(btn => {
-// ... existing code ...
-        document.getElementById('pick2PBtn').addEventListener('click', () => {
-            game.mode = '2p';
+                const sel = game.mode === 'ai' && game.aiLevel === btn.dataset.level;
+                btn.classList.toggle('border-[#d6b26e]', sel);
+                btn.classList.toggle('bg-[#d6b26e]/15', sel);
+            });
+
+            const tList = document.getElementById('tricksList');
+            tList.innerHTML = '';
+            TRICKS.forEach((lvl, idx) => {
+                const done = store.data.tricksDone.includes(lvl.id);
+                const btn = document.createElement('button');
+                btn.className = 'club-btn w-full px-3.5 py-2.5 rounded-xl flex items-center justify-between';
+                btn.innerHTML = `
+                    <div class="text-left">
+                        <div class="text-xs font-extrabold text-[#f3eee4]">${lvl.id}. ${lvl.title}</div>
+                        <div class="text-[11px] text-[#988e80]">Лимит: ${lvl.shots} уд.</div>
+                    </div>
+                    <span class="font-mono-num text-xs font-bold ${done ? 'text-emerald-400' : 'text-[#ecd097]'}">${done ? 'Пройден ✓' : `+${lvl.reward} 🪙`}</span>
+                `;
+                btn.addEventListener('click', () => {
+                    game.mode = 'trick';
+                    game.trickIdx = idx;
+                    closeMenuSheet();
+                    startMatch();
+                });
+                tList.appendChild(btn);
+            });
+        }
+
+        document.getElementById('restartMatchBtn').addEventListener('click', () => {
             closeMenuSheet();
-            startMatch();
+            if (game.mode === 'p2p' && net.connected) {
+                const newSeed = (Date.now() & 0x7fffff) || 55123;
+                sendP2P({ type: 'rematch', seed: newSeed });
+                startMatch(newSeed);
+            } else {
+                startMatch();
+            }
+        });
+        document.getElementById('pickDailyBtn').addEventListener('click', () => { game.mode = 'daily'; closeMenuSheet(); startMatch(); });
+        document.getElementById('pick9BallBtn').addEventListener('click', () => { game.mode = '9ball'; closeMenuSheet(); startMatch(); });
+        document.getElementById('pick2PBtn').addEventListener('click', () => { game.mode = '2p'; closeMenuSheet(); startMatch(); });
+        document.getElementById('pickSoloBtn').addEventListener('click', () => { game.mode = 'solo'; closeMenuSheet(); startMatch(); });
+        document.querySelectorAll('.aiPickBtn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                game.mode = 'ai';
+                game.aiLevel = btn.dataset.level;
+                closeMenuSheet();
+                startMatch();
+            });
         });
 
-        document.getElementById('pickDailyBtn').addEventListener('click', () => {
-            game.mode = 'daily';
-            closeMenuSheet();
-            startMatch();
-        });
+        function populateShopTab() {
+            const cGrid = document.getElementById('shopClothsGrid');
+            cGrid.innerHTML = '';
+            Object.values(CLOTHS).forEach(item => {
+                const owned = store.data.ownedCloths.includes(item.id);
+                const eq = store.data.cloth === item.id;
+                const btn = document.createElement('button');
+                btn.className = `p-3 rounded-2xl text-left transition active:scale-95 ${eq ? 'bg-[#d6b26e]/15 border border-[#d6b26e]' : 'club-btn'}`;
+                btn.innerHTML = `
+                    <div class="w-full h-9 rounded-xl mb-2 border border-white/10 shadow-inner" style="background:linear-gradient(135deg,${item.c1},${item.c2})"></div>
+                    <div class="text-xs font-extrabold text-[#f3eee4]">${item.name}</div>
+                    <div class="font-mono-num text-[11px] font-bold mt-0.5 ${eq ? 'text-emerald-400' : 'text-[#ecd097]'}">${eq ? 'Выбрано ✓' : (owned ? 'Надеть' : `${item.price} 🪙`)}</div>
+                `;
+                btn.addEventListener('click', () => {
+                    if (!owned) {
+                        if (store.data.coins < item.price) { showToast('Недостаточно монет!'); return; }
+                        store.data.coins -= item.price;
+                        store.data.ownedCloths.push(item.id);
+                    }
+                    store.data.cloth = item.id;
+                    store.save();
+                    bakeTable();
+                    syncBalancesUI();
+                    populateShopTab();
+                    renderFrame();
+                });
+                cGrid.appendChild(btn);
+            });
 
-        document.getElementById('pick9BallBtn').addEventListener('click', () => {
-            game.mode = '9ball';
-            closeMenuSheet();
-            startMatch();
-        });
+            const qGrid = document.getElementById('shopCuesGrid');
+            qGrid.innerHTML = '';
+            Object.values(CUES).forEach(item => {
+                const owned = store.data.ownedCues.includes(item.id);
+                const eq = store.data.cue === item.id;
+                const btn = document.createElement('button');
+                btn.className = `p-3 rounded-2xl text-left transition active:scale-95 ${eq ? 'bg-[#d6b26e]/15 border border-[#d6b26e]' : 'club-btn'}`;
+                btn.innerHTML = `
+                    <div class="w-full h-3 rounded-full my-3 border border-white/15 shadow-inner" style="background:linear-gradient(90deg,${item.c1},${item.c2},${item.grip})"></div>
+                    <div class="text-xs font-extrabold text-[#f3eee4]">${item.name}</div>
+                    <div class="text-[10px] text-[#988e80]">Прицел: ${Math.round(item.aimLen / 5.6)}%</div>
+                    <div class="font-mono-num text-[11px] font-bold mt-0.5 ${eq ? 'text-emerald-400' : 'text-[#ecd097]'}">${eq ? 'Выбрано ✓' : (owned ? 'Выбрать' : `${item.price} 🪙`)}</div>
+                `;
+                btn.addEventListener('click', () => {
+                    if (!owned) {
+                        if (store.data.coins < item.price) { showToast('Недостаточно монет!'); return; }
+                        store.data.coins -= item.price;
+                        store.data.ownedCues.push(item.id);
+                    }
+                    store.data.cue = item.id;
+                    store.save();
+                    syncBalancesUI();
+                    populateShopTab();
+                    renderFrame();
+                });
+                qGrid.appendChild(btn);
+            });
+        }
 
-        document.getElementById('pickSoloBtn').addEventListener('click', () => {
-// ... existing code ...
+        function applySliderPosition() {
+            const isBottom = store.data.sliderPos === 'bottom';
+            document.getElementById('sliderWrapV').classList.toggle('hidden', isBottom);
+            document.getElementById('sliderWrapH').classList.toggle('hidden', !isBottom);
+            document.getElementById('sliderPosRightBtn').className = !isBottom
+                ? 'px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#d6b26e] text-[#16110a]'
+                : 'px-3 py-1.5 rounded-lg text-xs font-bold text-[#988e80]';
+            document.getElementById('sliderPosBottomBtn').className = isBottom
+                ? 'px-3 py-1.5 rounded-lg text-xs font-extrabold bg-[#d6b26e] text-[#16110a]'
+                : 'px-3 py-1.5 rounded-lg text-xs font-bold text-[#988e80]';
+            setTimeout(resizeCanvas, 20);
+        }
+
+        function populateProfileTab() {
             document.getElementById('statWinsVal').textContent = store.data.wins || 0;
             document.getElementById('statBallsVal').textContent = store.data.ballsPotted || 0;
             document.getElementById('statBestVal').textContent = store.data.bestSolo || 0;
             document.getElementById('statCloudVal').textContent = store.cloud ? 'TG Cloud ☁️' : 'Локально 💾';
 
             const rk = getPlayerRank(store.data.wins || 0);
-            const rankEl = document.getElementById('statRankVal');
-            if (rankEl) rankEl.textContent = `${rk.icon} ${rk.name}`;
-            const streakEl = document.getElementById('statStreakVal');
-            if (streakEl) streakEl.textContent = `🔥 ${store.data.dailyStreak || 0} дн.`;
+            document.getElementById('statRankVal').textContent = `${rk.icon} ${rk.name}`;
+            document.getElementById('statStreakVal').textContent = `🔥 ${store.data.dailyStreak || 0} дн.`;
+            document.getElementById('toggleSoundBtn').textContent = store.data.sound ? '🔊 Вкл' : '🔇 Выкл';
+            document.getElementById('tgBotPathInput').value = store.data.tgBotPath || '';
         }
-// ... existing code ...
-            // Запрос гостя на вход в комнату хоста
+
+        document.getElementById('sliderPosRightBtn').addEventListener('click', () => { store.data.sliderPos = 'right'; store.save(); applySliderPosition(); });
+        document.getElementById('sliderPosBottomBtn').addEventListener('click', () => { store.data.sliderPos = 'bottom'; store.save(); applySliderPosition(); });
+        document.getElementById('toggleSoundBtn').addEventListener('click', () => {
+            store.data.sound = !store.data.sound;
+            store.save();
+            populateProfileTab();
+        });
+        document.getElementById('saveBotPathBtn').addEventListener('click', () => {
+            store.data.tgBotPath = document.getElementById('tgBotPathInput').value.trim().replace(/^https?:\/\/t\.me\//i, '');
+            store.save();
+            showToast('Ссылка Mini App сохранена');
+        });
+
+        /* =====================================================================
+           16. ОНЛАЙН-МУЛЬТИПЛЕЕР (MQTT OVER WSS С РЕЗЕРВИРОВАНИЕМ БРОКЕРОВ)
+        ===================================================================== */
+        const MQTT_BROKERS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt'
+        ];
+
+        function setP2PStatusUI(text, colorClass = 'text-slate-400') {
+            const el = document.getElementById('p2pStatusText');
+            el.textContent = text;
+            el.className = `text-xs font-bold mt-0.5 ${colorClass}`;
+        }
+
+        function disconnectP2P(silent = false) {
+            clearInterval(net.joinTimer);
+            net.joinTimer = null;
+            if (net.client) {
+                try { net.client.end(true); } catch (_) {}
+                net.client = null;
+            }
+            net.connected = false;
+            net.peerId = null;
+            net.role = null;
+            net.roomCode = '';
+            document.getElementById('activeRoomInfo').classList.add('hidden');
+            document.getElementById('disconnectP2PBtn').classList.add('hidden');
+            document.getElementById('onlineReactBar').classList.add('hidden');
+            document.getElementById('turnTimerBadge').classList.add('hidden');
+            setP2PStatusUI('Не подключено');
+            if (!silent && game.mode === 'p2p') {
+                game.mode = 'ai';
+                startMatch();
+            }
+            refreshHUD();
+        }
+
+        function sendP2P(payload, allowUnconnected = false) {
+            if (!net.client || !net.client.connected || !net.topic) return;
+            if (!allowUnconnected && !net.connected) return;
+            try {
+                net.client.publish(net.topic, JSON.stringify({ ...payload, sender: net.myId }), { qos: 0 });
+            } catch (_) {}
+        }
+
+        function broadcastLiveAim() {
+            if (game.mode !== 'p2p' || !net.connected || !isLocalHumanTurn()) return;
+            const now = performance.now();
+            if (now - net.lastAimSent < 65) return;
+            net.lastAimSent = now;
+            const cue = cueBall();
+            sendP2P({
+                type: 'aim',
+                angle: +game.aimAngle.toFixed(4),
+                pull: +game.pullPower.toFixed(3),
+                cueX: cue ? +cue.x.toFixed(1) : 270,
+                cueY: cue ? +cue.y.toFixed(1) : 700
+            });
+        }
+
+        function applyAuthoritativeSync(msg) {
+            if (msg.balls) restoreBallsSnapshot(msg.balls);
+            if (typeof msg.player === 'number') game.player = msg.player;
+            if (msg.groups) game.groups = msg.groups;
+            if (typeof msg.ballInHand === 'boolean') game.ballInHand = msg.ballInHand;
+            if (typeof msg.isBreak === 'boolean') game.isBreak = msg.isBreak;
+            refreshHUD();
+            wakeLoop();
+        }
+
+        function handleP2PMessage(rawStr) {
+            let msg;
+            try { msg = JSON.parse(rawStr); } catch (_) { return; }
+            if (!msg || msg.sender === net.myId) return;
+
             if (msg.type === 'join_req' && net.role === 'host') {
                 if (net.connected && net.peerId && net.peerId !== msg.sender) return;
                 const firstJoin = !net.connected;
@@ -964,7 +3579,6 @@
                 return;
             }
 
-            // Ответ хоста гостю о старте сетевой партии
             if (msg.type === 'start_match' && net.role === 'guest') {
                 clearInterval(net.joinTimer);
                 net.joinTimer = null;
@@ -973,7 +3587,29 @@
                 if (msg.hostName) net.friendName = String(msg.hostName).slice(0, 18);
                 if (msg.hostRank) net.friendRankIcon = msg.hostRank;
                 game.mode = 'p2p';
-// ... existing code ...
+                closeMenuSheet();
+                resultModal.classList.add('hidden');
+                startMatch(msg.seed || 44211);
+                setP2PStatusUI(`В игре: ${net.friendName}`, 'text-emerald-400');
+                showToast(`🎱 Вы в комнате с ${net.friendName}!`);
+                haptic('notify', 'success');
+                refreshHUD();
+                return;
+            }
+
+            if (msg.type === 'aim' && !isLocalHumanTurn() && !game.isMoving) {
+                game.aimAngle = msg.angle;
+                game.pullPower = msg.pull || 0;
+                const cue = cueBall();
+                if (cue && game.ballInHand && typeof msg.cueX === 'number') {
+                    cue.x = msg.cueX; cue.y = msg.cueY;
+                }
+                wakeLoop();
+            } else if (msg.type === 'shot' && !isLocalHumanTurn()) {
+                const cue = cueBall();
+                if (cue && typeof msg.cueX === 'number') { cue.x = msg.cueX; cue.y = msg.cueY; }
+                game.aimAngle = msg.angle;
+                fireCueShot(msg.power, msg.spinX, msg.spinY, true);
             } else if (msg.type === 'sync_state') {
                 if (game.isMoving || game.strikeAnim > 0) {
                     net.pendingVerifySnap = msg;
@@ -998,32 +3634,171 @@
                     });
                 }
             } else if (msg.type === 'timeout_foul') {
-// ... existing code ...
-                        attempts++;
-                        sendP2P({
-                            type: 'join_req',
-                            name: userProfile.name,
-                            rank: getPlayerRank(store.data.wins || 0).icon
-                        }, true);
-                        if (attempts >= 8) {
-// ... existing code ...
+                game.player = msg.nextPlayer || localPlayerNum();
+                game.ballInHand = true;
+                game.turnTimeLeft = 35;
+                showBanner('⏱ У соперника вышло время! Ваш ход (шар в руке)');
+                refreshHUD();
+            } else if (msg.type === 'react') {
+                emitFloatingText(String(msg.emoji || '🔥'), WORLD_W / 2, WORLD_H * 0.35, '#fbbf24');
+                wakeLoop();
+            } else if (msg.type === 'rematch') {
+                resultModal.classList.add('hidden');
+                startMatch(msg.seed || 77112);
+                showToast('🔄 Новая партия!');
+            }
+        }
+
+        function connectMQTT(roomCode, role, brokerIdx = 0) {
+            if (typeof mqtt === 'undefined') {
+                setP2PStatusUI('Сетевой модуль загружается, попробуйте через секунду', 'text-amber-300');
+                return;
+            }
+            disconnectP2P(true);
+            net.role = role;
+            net.roomCode = roomCode;
+            net.topic = `tg_8ball_pro_v4/room_${roomCode}`;
+            setP2PStatusUI('Подключение к серверу...', 'text-amber-300');
+
+            const url = MQTT_BROKERS[brokerIdx] || MQTT_BROKERS[0];
+            const client = mqtt.connect(url, {
+                clientId: 'p_' + net.myId + '_' + Math.floor(Math.random() * 999),
+                clean: true,
+                connectTimeout: 4500,
+                reconnectPeriod: 0
+            });
+            net.client = client;
+
+            let opened = false;
+            client.on('connect', () => {
+                opened = true;
+                client.subscribe(net.topic, (err) => {
+                    if (err) { setP2PStatusUI('Ошибка подписки канала', 'text-rose-400'); return; }
+                    document.getElementById('disconnectP2PBtn').classList.remove('hidden');
+
+                    if (role === 'host') {
+                        document.getElementById('roomCodeDisplay').textContent = roomCode;
+                        document.getElementById('activeRoomInfo').classList.remove('hidden');
+                        setP2PStatusUI('Комната открыта! Ждём друга...', 'text-emerald-400');
+                        showToast(`Комната ${roomCode} создана!`);
+                    } else {
+                        setP2PStatusUI(`Вход в комнату ${roomCode}...`, 'text-sky-300');
+                        let attempts = 0;
+                        const sendJoin = () => {
+                            if (net.connected) { clearInterval(net.joinTimer); return; }
+                            attempts++;
+                            sendP2P({
+                                type: 'join_req',
+                                name: userProfile.name,
+                                rank: getPlayerRank(store.data.wins || 0).icon
+                            }, true);
+                            if (attempts >= 8) {
+                                clearInterval(net.joinTimer);
+                                setP2PStatusUI('Хост не отвечает. Проверьте код!', 'text-rose-400');
+                            }
+                        };
+                        sendJoin();
+                        net.joinTimer = setInterval(sendJoin, 900);
+                    }
+                });
+            });
+
+            client.on('message', (_topic, payload) => handleP2PMessage(payload.toString()));
+            client.on('error', () => {
+                if (!opened && brokerIdx + 1 < MQTT_BROKERS.length) {
+                    connectMQTT(roomCode, role, brokerIdx + 1);
+                } else if (!opened) {
+                    setP2PStatusUI('Не удалось подключиться к сети', 'text-rose-400');
+                }
+            });
+        }
+
+        document.getElementById('createRoomBtn').addEventListener('click', () => {
+            const code = String(Math.floor(100000 + Math.random() * 900000));
+            connectMQTT(code, 'host', 0);
+        });
+        document.getElementById('joinRoomBtn').addEventListener('click', () => {
+            const code = document.getElementById('joinCodeInput').value.trim().replace(/\D/g, '');
+            if (code.length !== 6) { showToast('Введите 6 цифр кода комнаты'); return; }
+            connectMQTT(code, 'guest', 0);
+        });
+        document.getElementById('disconnectP2PBtn').addEventListener('click', () => disconnectP2P(false));
+        document.getElementById('startBlitzBtn').addEventListener('click', () => {
+            game.mode = 'blitz';
+            game.blitzChallenger = null;
+            closeMenuSheet();
+            startMatch();
+        });
+
+        document.querySelectorAll('.reactBtn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const em = btn.dataset.emoji;
+                emitFloatingText(em, WORLD_W / 2, WORLD_H * 0.65, '#34d399');
+                sendP2P({ type: 'react', emoji: em });
+                haptic('select');
+                wakeLoop();
+            });
+        });
+
+        /* =====================================================================
+           17. ШЕРИНГ, DEEP LINKS И МОДАЛКА РЕЗУЛЬТАТА
+        ===================================================================== */
+        function buildInviteUrl(startParam) {
+            if (store.data.tgBotPath) {
+                return `https://t.me/${store.data.tgBotPath}?startapp=${encodeURIComponent(startParam)}`;
+            }
+            const base = window.location.href.split('?')[0];
+            return `${base}?startapp=${encodeURIComponent(startParam)}`;
+        }
+
+        function copyTextFallback(text) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand('copy'); } catch (_) {}
+            document.body.removeChild(ta);
+        }
+
+        function sendTelegramShare(url, text) {
+            const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`;
+            if (tg && typeof tg.openTelegramLink === 'function') {
+                try { tg.openTelegramLink(shareUrl); return; } catch (_) {}
+            }
+            window.open(shareUrl, '_blank');
+        }
+
+        document.getElementById('inviteTgBtn').addEventListener('click', () => {
+            if (!net.roomCode) return;
+            const url = buildInviteUrl(`room_${net.roomCode}`);
+            sendTelegramShare(url, `🎱 Сыграем в Бильярд 8-Ball PRO? Заходи в мою комнату (код: ${net.roomCode})!`);
+        });
+
+        document.getElementById('copyRoomBtn').addEventListener('click', () => {
+            if (!net.roomCode) return;
+            copyTextFallback(net.roomCode);
+            showToast(`Код ${net.roomCode} скопирован!`);
+        });
+
         function shareChallengeLink() {
             if (game.mode === 'daily') {
                 const dk = game.dailyDateKey || getTodayDateKey();
                 const url = buildInviteUrl('daily_today');
-                const txt = `📅 Я зачистил «Стол дня» (${dk.slice(6)}.${dk.slice(4, 6)}) за ${Math.max(1, game.shots)} уд. в Бильярд 8-Ball PRO! Попробуй побить мой результат:`;
-                sendTelegramShare(url, txt);
+                sendTelegramShare(url, `📅 Я зачистил «Стол дня» (${dk.slice(6)}.${dk.slice(4, 6)}) за ${Math.max(1, game.shots)} уд. в Бильярд 8-Ball PRO! Попробуй побить мой результат:`);
                 return;
             }
             if (game.mode === 'blitz') {
-// ... existing code ...
-            if (raw === 'daily_today') {
-                game.mode = 'daily';
-                startMatch();
-                showToast('📅 Загружен сегодняшний «Стол дня»!');
-                return true;
-            } else if (raw.startsWith('room_')) {
-// ... existing code ...
+                const param = `blitz_${game.rackSeed}_${Math.max(1, game.shots)}_${encodeURIComponent(userProfile.name.slice(0, 10))}`;
+                const url = buildInviteUrl(param);
+                sendTelegramShare(url, `⚡ Я зачистил Блиц-стол за ${Math.max(1, game.shots)} уд.! Попробуй побить мой рекорд на точно такой же расстановке:`);
+                return;
+            }
+            const url = buildInviteUrl('daily_today');
+            sendTelegramShare(url, `🎱 Играю в Бильярд 8-Ball PRO! Заходи сыграть партию!`);
+        }
+
         function openResultModal(won, title, desc, reward, emoji) {
             game.gameOver = true;
             document.getElementById('resEmoji').textContent = emoji || '🏆';
@@ -1040,8 +3815,71 @@
             }
 
             const pill = document.getElementById('resRewardPill');
-// ... existing code ...
-        // Авто-синхронизация онлайн-партии после возврата из свернутого Telegram
+            if (reward > 0) {
+                pill.textContent = `+${reward} 🪙`;
+                pill.classList.remove('hidden');
+            } else {
+                pill.classList.add('hidden');
+            }
+            resultModal.classList.remove('hidden');
+        }
+
+        document.getElementById('resPrimaryBtn').addEventListener('click', () => {
+            resultModal.classList.add('hidden');
+            if (game.mode === 'trick') {
+                game.trickIdx = (game.trickIdx + 1) % TRICKS.length;
+                startMatch();
+            } else if (game.mode === 'p2p' && net.connected) {
+                const newSeed = (Date.now() & 0x7fffff) || 88211;
+                sendP2P({ type: 'rematch', seed: newSeed });
+                startMatch(newSeed);
+            } else {
+                startMatch();
+            }
+        });
+        document.getElementById('resShareBtn').addEventListener('click', shareChallengeLink);
+        document.getElementById('resMenuBtn').addEventListener('click', () => {
+            resultModal.classList.add('hidden');
+            openMenuSheet('modes');
+        });
+
+        function handleIncomingDeepLink() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const tgParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ? tg.initDataUnsafe.start_param : '';
+            const raw = tgParam || urlParams.get('startapp') || (urlParams.get('room') ? `room_${urlParams.get('room')}` : '');
+            if (!raw) return false;
+
+            if (raw === 'daily_today') {
+                game.mode = 'daily';
+                startMatch();
+                showToast('📅 Загружен сегодняшний «Стол дня»!');
+                return true;
+            }
+            if (raw.startsWith('room_')) {
+                const code = raw.slice(5).replace(/\D/g, '');
+                if (code.length === 6) {
+                    openMenuSheet('online');
+                    document.getElementById('joinCodeInput').value = code;
+                    connectMQTT(code, 'guest', 0);
+                    return true;
+                }
+            }
+            if (raw.startsWith('blitz_')) {
+                const parts = raw.split('_');
+                const seed = parseInt(parts[1], 10);
+                const shots = parseInt(parts[2], 10);
+                const name = decodeURIComponent(parts[3] || 'Друг');
+                if (!isNaN(seed) && !isNaN(shots)) {
+                    game.mode = 'blitz';
+                    game.blitzChallenger = { seed, shots, name };
+                    startMatch(seed);
+                    showToast(`⚡ Вызов от ${name}: цель ${shots} уд.!`);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden && game.mode === 'p2p' && net.connected && !game.isMoving) {
                 sendP2P({ type: 'req_sync' });
@@ -1049,5 +3887,25 @@
             }
         });
 
-        window.onload = function () {
-// ... existing code ...
+        window.addEventListener('resize', resizeCanvas);
+
+        function initApp() {
+            store.load(() => {
+                applySliderPosition();
+                bakeTable();
+                resizeCanvas();
+                if (!handleIncomingDeepLink()) {
+                    startMatch();
+                }
+            });
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initApp);
+        } else {
+            initApp();
+        }
+    })();
+    </script>
+</body>
+</html>
